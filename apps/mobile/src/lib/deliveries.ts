@@ -6,6 +6,7 @@ export type PaymentMethod = 'efectivo' | 'credito';
 export interface DeliveryLineInput {
   egg_type_id: string;
   cajas_plasticas: number;
+  packages?: number | null;    // paquetes entregados (envasado); null = caja completa / suelto
   unit_price?: number | null;  // por cajón (suelto) o por envase (envasado)
   line_total?: number | null;
 }
@@ -74,6 +75,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
       delivery_id: header.id,
       egg_type_id: it.egg_type_id,
       cajas_plasticas: it.cajas_plasticas,
+      packages: it.packages ?? null,
       unit_price: it.unit_price ?? null,
       line_total: it.line_total ?? null,
     }));

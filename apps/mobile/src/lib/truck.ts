@@ -63,20 +63,39 @@ export async function registerCounts(input: RegisterCountsInput): Promise<void> 
   if (error) throw error;
 }
 
+// Info por tipo para convertir a la unidad base del stock:
+//  envasado → paquetes (1 caja = ppb paquetes);  suelto → cajas plásticas.
+export type TypeStockInfo = Map<string, { isPackaged: boolean; ppb: number }>;
+
+// Unidad base de la cantidad de una CARGA/RECUENTO (guardados en cajas) de un tipo.
+function baseFromCp(typeId: string, cp: number, info?: TypeStockInfo): number {
+  const t = info?.get(typeId);
+  return t?.isPackaged ? cp * (t.ppb || 1) : cp;
+}
+// Unidad base de una LÍNEA de entrega (envasado: paquetes; suelto: cajas).
+function baseFromItem(it: DeliveryItemRow, info?: TypeStockInfo): number {
+  const t = info?.get(it.egg_type_id);
+  if (t?.isPackaged) return it.packages != null ? it.packages : it.cajas_plasticas * (t.ppb || 1);
+  return it.cajas_plasticas;
+}
+
 /**
- * Stock actual por tipo = último recuento + cargas posteriores − entregas
- * (con venta) posteriores. Mismo cálculo que la vista SQL truck_stock_current.
+ * Stock actual por tipo en su UNIDAD BASE (paquetes para envasado, cp para
+ * suelto) = último recuento + cargas posteriores − entregas posteriores.
+ * Mismo criterio que la vista SQL truck_stock_current. Sin `info` se comporta
+ * como antes (todo en cp).
  */
 export function computeStock(
   counts: TruckCountRow[],
   loads: TruckLoadRow[],
   deliveries: MyDeliveryRow[],
+  info?: TypeStockInfo,
 ): Map<string, number> {
   const lastCount = new Map<string, { base: number; at: number }>();
   for (const c of counts) {
     const at = new Date(c.counted_at).getTime();
     const cur = lastCount.get(c.egg_type_id);
-    if (!cur || at > cur.at) lastCount.set(c.egg_type_id, { base: c.cajas_plasticas, at });
+    if (!cur || at > cur.at) lastCount.set(c.egg_type_id, { base: baseFromCp(c.egg_type_id, c.cajas_plasticas, info), at });
   }
 
   const stock = new Map<string, number>();
@@ -85,7 +104,7 @@ export function computeStock(
   for (const l of loads) {
     const lc = lastCount.get(l.egg_type_id);
     const at = new Date(l.created_at).getTime();
-    if (!lc || at > lc.at) stock.set(l.egg_type_id, (stock.get(l.egg_type_id) ?? 0) + l.cajas_plasticas);
+    if (!lc || at > lc.at) stock.set(l.egg_type_id, (stock.get(l.egg_type_id) ?? 0) + baseFromCp(l.egg_type_id, l.cajas_plasticas, info));
   }
 
   for (const d of deliveries) {
@@ -93,7 +112,7 @@ export function computeStock(
     const at = new Date(d.delivered_at).getTime();
     for (const it of d.items) {
       const lc = lastCount.get(it.egg_type_id);
-      if (!lc || at > lc.at) stock.set(it.egg_type_id, (stock.get(it.egg_type_id) ?? 0) - it.cajas_plasticas);
+      if (!lc || at > lc.at) stock.set(it.egg_type_id, (stock.get(it.egg_type_id) ?? 0) - baseFromItem(it, info));
     }
   }
 
@@ -118,6 +137,7 @@ export function extractoFor(
   counts: TruckCountRow[],
   loads: TruckLoadRow[],
   deliveries: MyDeliveryRow[],
+  info?: TypeStockInfo,
 ): { movements: Movement[]; system: number } {
   // último recuento del tipo
   let baseVal = 0;
@@ -127,7 +147,7 @@ export function extractoFor(
   for (const c of counts) {
     if (c.egg_type_id !== typeId) continue;
     const at = new Date(c.counted_at).getTime();
-    if (!hasBase || at > baseAt) { baseVal = c.cajas_plasticas; baseAt = at; baseIso = c.counted_at; hasBase = true; }
+    if (!hasBase || at > baseAt) { baseVal = baseFromCp(typeId, c.cajas_plasticas, info); baseAt = at; baseIso = c.counted_at; hasBase = true; }
   }
 
   const movements: Movement[] = [];
@@ -138,7 +158,7 @@ export function extractoFor(
     if (l.egg_type_id !== typeId) continue;
     const at = new Date(l.created_at).getTime();
     if (hasBase && at <= baseAt) continue;
-    evts.push({ at, mv: { kind: 'carga', qty: l.cajas_plasticas, at: l.created_at, label: 'Carga', running: 0 } });
+    evts.push({ at, mv: { kind: 'carga', qty: baseFromCp(typeId, l.cajas_plasticas, info), at: l.created_at, label: 'Carga', running: 0 } });
   }
   for (const d of deliveries) {
     if (d.status !== 'entregado') continue;
@@ -146,7 +166,7 @@ export function extractoFor(
     if (hasBase && at <= baseAt) continue;
     for (const it of d.items) {
       if (it.egg_type_id !== typeId) continue;
-      evts.push({ at, mv: { kind: 'entrega', qty: -it.cajas_plasticas, at: d.delivered_at, label: d.customer_name, running: 0 } });
+      evts.push({ at, mv: { kind: 'entrega', qty: -baseFromItem(it, info), at: d.delivered_at, label: d.customer_name, running: 0 } });
     }
   }
   evts.sort((a, b) => a.at - b.at);

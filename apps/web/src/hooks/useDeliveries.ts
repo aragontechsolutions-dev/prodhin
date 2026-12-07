@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { lineTotal } from '../lib/pricing';
+import { lineTotalUnified } from '../lib/pricing';
 
 export type DeliveryStatus =
   | 'entregado'
@@ -27,6 +27,7 @@ export interface DeliveryItemRow {
   packages_per_box: number | null;
   unit_price: number | null;
   line_total: number | null;
+  packages: number | null;
 }
 
 export interface DeliveryRow {
@@ -82,6 +83,7 @@ interface RawDelivery {
     egg_type_id: string;
     unit_price: number | null;
     line_total: number | null;
+    packages: number | null;
     egg_types: { name: string; color: 'rojo' | 'blanco' | null; is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
 }
@@ -113,7 +115,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, payment_method, total_amount, notes, delivered_at,
           customers!customer_id(customer_type, first_name, last_name, business_name),
           profiles!driver_id(full_name),
-          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, egg_types(name, color, is_packaged, packages_per_box))
+          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, egg_types(name, color, is_packaged, packages_per_box))
         `)
         .gte('delivered_at', fromTs)
         .lte('delivered_at', toTs)
@@ -136,6 +138,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           packages_per_box: it.egg_types?.packages_per_box ?? null,
           unit_price: it.unit_price ?? null,
           line_total: it.line_total ?? null,
+          packages: it.packages ?? null,
         }));
         return {
           id: d.id,
@@ -178,6 +181,7 @@ export function useDeliveries(filters: DeliveryFilters) {
 export interface UpdateDeliveryItemInput {
   egg_type_id: string;
   cajas_plasticas: number;
+  packages: number | null;   // envasado: paquetes entregados; null = caja completa / suelto
   unit_price: number | null;
   is_packaged: boolean;
   packages_per_box: number | null;
@@ -204,12 +208,13 @@ export function useUpdateDelivery() {
         .filter((it) => it.egg_type_id && it.cajas_plasticas >= 0)
         .map((it) => {
           const lt = it.unit_price && it.unit_price > 0
-            ? lineTotal(it.cajas_plasticas, it.unit_price, it.is_packaged, it.packages_per_box)
+            ? lineTotalUnified(it.is_packaged, it.cajas_plasticas, it.packages, it.packages_per_box, it.unit_price)
             : null;
           return {
             delivery_id: input.id,
             egg_type_id: it.egg_type_id,
             cajas_plasticas: it.cajas_plasticas,
+            packages: it.is_packaged ? it.packages : null,
             unit_price: it.unit_price ?? null,
             line_total: lt,
           };

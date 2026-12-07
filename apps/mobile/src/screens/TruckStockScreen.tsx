@@ -38,16 +38,26 @@ export default function TruckStockScreen() {
   const { data: loads } = useTruckLoads(profile?.id);
   const { data: deliveries } = useMyDeliveries(profile?.id);
 
+  const typeInfo = useMemo(() => {
+    const m = new Map<string, { isPackaged: boolean; ppb: number }>();
+    (eggTypes ?? []).forEach((t) => m.set(t.id, { isPackaged: t.is_packaged, ppb: t.packages_per_box ?? 0 }));
+    return m;
+  }, [eggTypes]);
+
   const stock = useMemo(
-    () => computeStock(counts ?? [], loads ?? [], deliveries ?? []),
-    [counts, loads, deliveries],
+    () => computeStock(counts ?? [], loads ?? [], deliveries ?? [], typeInfo),
+    [counts, loads, deliveries, typeInfo],
   );
 
-  const totalStock = useMemo(() => {
+  // Total equivalente en cajas plásticas (envasado: paquetes ÷ paq/caja; suelto: cp)
+  const totalCp = useMemo(() => {
     let t = 0;
-    for (const v of stock.values()) t += v;
-    return t;
-  }, [stock]);
+    for (const et of eggTypes ?? []) {
+      const cur = stock.get(et.id) ?? 0;
+      t += et.is_packaged ? (et.packages_per_box ? cur / et.packages_per_box : 0) : cur;
+    }
+    return Math.round(t);
+  }, [stock, eggTypes]);
 
   return (
     <View style={styles.container}>
@@ -72,21 +82,26 @@ export default function TruckStockScreen() {
           {/* Total */}
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>En el camión ahora</Text>
-            <Text style={styles.heroTotal}>{totalStock} <Text style={styles.heroUnit}>cp</Text></Text>
-            <Text style={styles.heroSub}>= {formatCajones(totalStock)} cajones</Text>
+            <Text style={styles.heroTotal}>{totalCp} <Text style={styles.heroUnit}>cp</Text></Text>
+            <Text style={styles.heroSub}>≈ {formatCajones(totalCp)} cajones (equivalente)</Text>
           </View>
 
           {/* Lista por tipo */}
           {(eggTypes ?? []).map((t) => {
             const cur = stock.get(t.id) ?? 0;
+            const isPkg = t.is_packaged;
+            const ppb = t.packages_per_box ?? 0;
+            const sub = isPkg
+              ? `≈ ${ppb ? (cur / ppb).toFixed(cur % ppb === 0 ? 0 : 1) : '?'} cajas`
+              : `${formatCajones(cur)} cajones`;
             return (
               <View key={t.id} style={styles.row}>
                 <View style={[styles.dot, { backgroundColor: eggDotColor(t.color) }]} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>{t.name}</Text>
-                  <Text style={styles.sub}>{formatCajones(cur)} cajones</Text>
+                  <Text style={styles.sub}>{sub}</Text>
                 </View>
-                <Text style={styles.stockNum}>{cur} <Text style={styles.stockUnit}>cp</Text></Text>
+                <Text style={styles.stockNum}>{cur} <Text style={styles.stockUnit}>{isPkg ? 'paq' : 'cp'}</Text></Text>
               </View>
             );
           })}

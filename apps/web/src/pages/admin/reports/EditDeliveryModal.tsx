@@ -8,7 +8,7 @@ import { priceUnitLabel } from '../../../lib/pricing';
 
 const STATUSES: DeliveryStatus[] = ['entregado', 'cliente_ausente', 'rechazado', 'sin_stock'];
 
-interface EditItem { egg_type_id: string; cajas: number; price: string }
+interface EditItem { egg_type_id: string; cajas: number; sueltos: string; price: string }
 
 export default function EditDeliveryModal({ delivery, onClose }: { delivery: DeliveryRow | null; onClose: () => void }) {
   const { data: eggTypes } = useEggTypes();
@@ -29,7 +29,11 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
     setPayment(delivery.payment_method ?? 'efectivo');
     setRecogidas(delivery.cajas_recogidas);
     setDevueltas(delivery.cajas_devueltas ?? 0);
-    setItems(delivery.items.map((it) => ({ egg_type_id: it.egg_type_id, cajas: it.cajas_plasticas, price: it.unit_price != null ? String(it.unit_price) : '' })));
+    setItems(delivery.items.map((it) => {
+      const ppb = it.packages_per_box ?? 0;
+      const sueltos = it.is_packaged && it.packages != null ? Math.max(0, it.packages - it.cajas_plasticas * ppb) : 0;
+      return { egg_type_id: it.egg_type_id, cajas: it.cajas_plasticas, sueltos: sueltos ? String(sueltos) : '', price: it.unit_price != null ? String(it.unit_price) : '' };
+    }));
     setReason('');
   }, [delivery]);
 
@@ -44,7 +48,7 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
   }
   function addItem() {
     const first = active[0]?.id ?? '';
-    setItems((prev) => [...prev, { egg_type_id: first, cajas: 0, price: '' }]);
+    setItems((prev) => [...prev, { egg_type_id: first, cajas: 0, sueltos: '', price: '' }]);
   }
 
   async function save() {
@@ -77,11 +81,15 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
         items: status === 'entregado' ? items.map((it) => {
           const t = typeById(it.egg_type_id);
           const price = parseFloat(it.price.replace(',', '.'));
+          const isPkg = t?.is_packaged ?? false;
+          const ppb = t?.packages_per_box ?? 0;
+          const packages = isPkg ? it.cajas * ppb + (parseInt(it.sueltos || '0', 10) || 0) : null;
           return {
             egg_type_id: it.egg_type_id,
             cajas_plasticas: it.cajas,
+            packages,
             unit_price: Number.isFinite(price) && price > 0 ? price : null,
-            is_packaged: t?.is_packaged ?? false,
+            is_packaged: isPkg,
             packages_per_box: t?.packages_per_box ?? null,
           };
         }) : [],
@@ -150,8 +158,18 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
                         value={it.cajas}
                         onChange={(e) => setItem(i, { cajas: Math.max(0, Number(e.target.value) || 0) })}
                         className="w-16 text-sm px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-gray-100 text-center"
-                        title="Cajas plásticas"
+                        title="Cajas plásticas enteras"
                       />
+                      {t?.is_packaged && (
+                        <input
+                          type="number" min={0}
+                          value={it.sueltos}
+                          onChange={(e) => setItem(i, { sueltos: e.target.value.replace(/[^0-9]/g, '') })}
+                          placeholder="+paq"
+                          className="w-16 text-sm px-2 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800 dark:text-gray-100 text-center"
+                          title="Paquetes sueltos extra (menos de una caja)"
+                        />
+                      )}
                       <input
                         type="number" min={0}
                         value={it.price}

@@ -26,30 +26,38 @@ export default function StockPage() {
     return m;
   }, [eggTypes]);
 
+  // base = unidad del stock (paquetes si envasado, cp si suelto).
+  // cpEq = equivalente en cajas plásticas (para totales y prellenar recuento, que es en cp).
   const byDriver = useMemo(() => {
-    const m = new Map<string, { egg: EggType; cp: number }[]>();
+    const m = new Map<string, { egg: EggType; base: number; isPkg: boolean; cpEq: number }[]>();
     for (const r of stock ?? []) {
       if (r.cajas_plasticas <= 0) continue;
       const egg = eggMap.get(r.egg_type_id);
       if (!egg) continue;
+      const isPkg = egg.is_packaged;
+      const ppb = egg.packages_per_box ?? 0;
+      const cpEq = isPkg ? (ppb ? r.cajas_plasticas / ppb : 0) : r.cajas_plasticas;
       const arr = m.get(r.driver_id) ?? [];
-      arr.push({ egg, cp: r.cajas_plasticas });
+      arr.push({ egg, base: r.cajas_plasticas, isPkg, cpEq });
       m.set(r.driver_id, arr);
     }
     for (const arr of m.values()) arr.sort((a, b) => a.egg.sort_order - b.egg.sort_order);
     return m;
   }, [stock, eggMap]);
 
-  // Stock por chofer como Map<egg_type_id, cp> (para prellenar el recuento)
+  // Stock por chofer como Map<egg_type_id, cp> (para prellenar el recuento, que se guarda en cp)
   const stockByDriver = useMemo(() => {
     const m = new Map<string, Map<string, number>>();
     for (const r of stock ?? []) {
+      const egg = eggMap.get(r.egg_type_id);
+      const ppb = egg?.packages_per_box ?? 0;
+      const cp = egg?.is_packaged ? (ppb ? Math.round(r.cajas_plasticas / ppb) : 0) : r.cajas_plasticas;
       const dm = m.get(r.driver_id) ?? new Map<string, number>();
-      dm.set(r.egg_type_id, r.cajas_plasticas);
+      dm.set(r.egg_type_id, cp);
       m.set(r.driver_id, dm);
     }
     return m;
-  }, [stock]);
+  }, [stock, eggMap]);
 
   const [recounting, setRecounting] = useState<{ id: string; name: string } | null>(null);
   const [loading2, setLoading2] = useState<{ id: string; name: string } | null>(null);
@@ -77,7 +85,7 @@ export default function StockPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {choferes.map((c) => {
             const items = byDriver.get(c.id) ?? [];
-            const totalCp = items.reduce((s, it) => s + it.cp, 0);
+            const totalCp = Math.round(items.reduce((s, it) => s + it.cpEq, 0));
             return (
               <div key={c.id} className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
                 <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
@@ -100,7 +108,9 @@ export default function StockPage() {
                           <span className="text-sm text-gray-700 dark:text-gray-300">{it.egg.name}</span>
                         </div>
                         <span className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                          {it.cp} cp <span className="text-xs font-medium text-gray-400">· {cajones(it.cp)} cj</span>
+                          {it.isPkg
+                            ? <>{it.base} paq <span className="text-xs font-medium text-gray-400">· ≈{it.cpEq % 1 === 0 ? it.cpEq : it.cpEq.toFixed(1)} cajas</span></>
+                            : <>{it.base} cp <span className="text-xs font-medium text-gray-400">· {cajones(it.base)} cj</span></>}
                         </span>
                       </div>
                     ))}

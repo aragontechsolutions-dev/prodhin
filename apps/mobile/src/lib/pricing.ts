@@ -34,6 +34,31 @@ export function priceUnitLabel(isPackaged: boolean): string {
   return isPackaged ? 'envase' : 'cajón';
 }
 
+/** Paquetes totales de una línea envasada: cajas × paquetes_por_caja + sueltos. */
+export function packagesTotal(cajas: number, sueltos: number, packagesPerBox: number | null): number {
+  return cajas * (packagesPerBox ?? 0) + (sueltos || 0);
+}
+
+/**
+ * Total de línea unificado:
+ *  - envasado: paquetes × precio_por_envase (paquetes = los dados o caja completa).
+ *  - suelto:   cajones × precio_por_cajón.
+ */
+export function lineTotalUnified(
+  isPackaged: boolean,
+  cajas: number,
+  packages: number | null,
+  packagesPerBox: number | null,
+  unitPrice: number,
+): number {
+  if (!unitPrice || unitPrice <= 0) return 0;
+  if (isPackaged) {
+    const pkgs = packages != null ? packages : cajas * (packagesPerBox ?? 0);
+    return Math.round(pkgs * unitPrice * 100) / 100;
+  }
+  return Math.round(cajonesFor(cajas, false) * unitPrice * 100) / 100;
+}
+
 export function formatMoney(n: number): string {
   // Separador de miles manual (no depende de Intl/locale, que en Hermes/RN
   // puede no estar disponible). Ej: 1234567 -> "$1.234.567".

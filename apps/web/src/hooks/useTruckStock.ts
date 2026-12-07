@@ -4,7 +4,8 @@ import { supabase } from '../lib/supabase';
 export interface TruckStockRow {
   driver_id: string;
   egg_type_id: string;
-  cajas_plasticas: number;
+  cajas_plasticas: number;   // stock en unidad base: paquetes si envasado, cp si suelto
+  is_packaged: boolean;
 }
 
 /** Stock actual de todos los camiones (vista truck_stock_current). */
@@ -14,7 +15,7 @@ export function useTruckStock() {
     queryFn: async (): Promise<TruckStockRow[]> => {
       const { data, error } = await supabase
         .from('truck_stock_current')
-        .select('driver_id, egg_type_id, cajas_plasticas');
+        .select('driver_id, egg_type_id, cajas_plasticas, is_packaged');
       if (error) throw error;
       return (data ?? []) as TruckStockRow[];
     },

@@ -58,7 +58,13 @@ function fmtDateTime(iso: string): string {
 function itemsSummary(row: DeliveryRow): string {
   if (row.items.length === 0) return '—';
   return row.items
-    .map((it) => `${it.egg_type_name ?? '¿?'} (${formatCajonesFor(it.cajas_plasticas, it.is_packaged)} cj)`)
+    .map((it) => {
+      if (it.is_packaged) {
+        const pkgs = it.packages != null ? it.packages : it.cajas_plasticas * (it.packages_per_box ?? 0);
+        return `${it.egg_type_name ?? '¿?'} (${pkgs} paq)`;
+      }
+      return `${it.egg_type_name ?? '¿?'} (${formatCajonesFor(it.cajas_plasticas, false)} cj)`;
+    })
     .join(', ');
 }
 

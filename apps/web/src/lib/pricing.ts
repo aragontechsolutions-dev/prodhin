@@ -52,6 +52,22 @@ export function priceUnitLabel(isPackaged: boolean): string {
   return isPackaged ? 'envase' : 'cajón';
 }
 
+/** Total de línea: envasado = paquetes × precio; suelto = cajones × precio. */
+export function lineTotalUnified(
+  isPackaged: boolean,
+  cajasPlasticas: number,
+  packages: number | null,
+  packagesPerBox: number | null,
+  unitPrice: number,
+): number {
+  if (!unitPrice || unitPrice <= 0) return 0;
+  if (isPackaged) {
+    const pkgs = packages != null ? packages : cajasPlasticas * (packagesPerBox ?? 0);
+    return Math.round(pkgs * unitPrice * 100) / 100;
+  }
+  return Math.round(cajonesFor(cajasPlasticas, false) * unitPrice * 100) / 100;
+}
+
 export function formatMoney(n: number): string {
   return '$' + Math.round(n).toLocaleString('es-UY');
 }

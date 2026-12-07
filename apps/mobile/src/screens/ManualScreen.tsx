@@ -89,6 +89,7 @@ const SECTIONS: Item[] = [
       'Elegí el resultado: Entregado, Ausente, No quiso o Sin stock.',
       'Marcá uno o varios tipos de huevo (se prellena con el principal del cliente).',
       'Poné la cantidad de cajas plásticas de cada tipo (con +/− o tocando el número).',
+      'ENVASADOS (supermercados): podés vender menos de una caja. Debajo del tipo tenés "Paquetes sueltos": poné cuántos paquetes extra (menos de una caja) entregás. Ej: una caja de a 12 que vendés a 10 → 0 cajas + 10 sueltos. Si lo dejás vacío, asume la/s caja/s completa/s. El stock de envasados se lleva por paquete.',
       'Podés ingresar el PRECIO (opcional): por cajón en los sueltos, por envase en los envasados. Se te sugiere el precio que MÁS le cobraste a ese cliente; si hubo varios distintos, tocá "💲 Ya cobrados" para ver cada uno (cuántas veces y la última fecha) y elegir sin salir de la entrega. Si lo dejás vacío se registra igual; si lo ponés, no puede ser menor al mínimo.',
       'Cuando ponés precio, la app te muestra el total de cada línea y el total de la entrega.',
       'Elegí la FORMA DE PAGO: Efectivo (se cobra ahora) o Crédito (queda como deuda del cliente).',

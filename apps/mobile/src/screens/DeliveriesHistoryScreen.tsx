@@ -114,7 +114,10 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                       <View style={[styles.itemDot, { backgroundColor: eggDotColor(it.egg_type_color) }]} />
                       <Text style={styles.detailItemName} numberOfLines={1}>{it.egg_type_name ?? 'Categoría'}</Text>
                       <Text style={styles.detailItemQty}>
-                        {it.cajas_plasticas} cp · {formatCajonesFor(it.cajas_plasticas, it.is_packaged)} cj{it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
+                        {it.is_packaged
+                          ? `${it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0)} paq`
+                          : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
+                        {it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
                       </Text>
                     </View>
                   ))}

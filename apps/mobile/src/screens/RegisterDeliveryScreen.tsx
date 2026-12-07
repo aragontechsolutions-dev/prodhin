@@ -29,7 +29,7 @@ import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
 import { computeStock } from '../lib/truck';
 import type { DeliveryMode, PaymentMethod } from '../lib/deliveries';
-import { formatCajonesFor, lineTotal, formatMoney, priceUnitLabel } from '../lib/pricing';
+import { formatCajonesFor, formatMoney, priceUnitLabel, packagesTotal, lineTotalUnified } from '../lib/pricing';
 import { notifyNow } from '../lib/notifications';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { markVisited } from '../lib/visitedStore';
@@ -42,6 +42,7 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'RegisterDelivery'>;
 interface SaveItem {
   egg_type_id: string;
   cajas_plasticas: number;
+  packages: number | null;
   unit_price: number | null;
   line_total: number | null;
 }
@@ -75,8 +76,8 @@ export default function RegisterDeliveryScreen() {
   const addPref = useAddPreference();
 
   const [status, setStatus] = useState<DeliveryStatus>('entregado');
-  // Una línea por tipo de huevo entregado (cajas + precio unitario)
-  const [lines, setLines] = useState<{ egg_type_id: string; cajas: number; precio: string }[]>([]);
+  // Una línea por tipo: cajas enteras + (envasado) paquetes sueltos extra + precio
+  const [lines, setLines] = useState<{ egg_type_id: string; cajas: number; sueltos: string; precio: string }[]>([]);
   const [payment, setPayment] = useState<PaymentMethod>('efectivo');
   const [mode, setMode] = useState<DeliveryMode>('cp');
   const [cajasRecogidas, setCajasRecogidas] = useState(0);
@@ -91,13 +92,27 @@ export default function RegisterDeliveryScreen() {
     return s != null ? String(s) : '';
   };
 
-  // Stock actual del camión (para validar que haya suficiente)
+  // Info por tipo (envasado → stock en paquetes; suelto → en cp)
+  const typeInfo = useMemo(() => {
+    const m = new Map<string, { isPackaged: boolean; ppb: number }>();
+    (eggTypes ?? []).forEach((t) => m.set(t.id, { isPackaged: t.is_packaged, ppb: t.packages_per_box ?? 0 }));
+    return m;
+  }, [eggTypes]);
+
+  // Stock actual del camión en unidad base (paquetes envasado / cp suelto)
   const stock = useMemo(
-    () => computeStock(truckCounts ?? [], truckLoads ?? [], myDeliveries ?? []),
-    [truckCounts, truckLoads, myDeliveries],
+    () => computeStock(truckCounts ?? [], truckLoads ?? [], myDeliveries ?? [], typeInfo),
+    [truckCounts, truckLoads, myDeliveries, typeInfo],
   );
 
   const isDelivered = status === 'entregado';
+
+  // Paquetes totales de una línea envasada (cajas × paq/caja + sueltos).
+  function linePackages(l: { egg_type_id: string; cajas: number; sueltos: string }): number {
+    const t = typeById(l.egg_type_id);
+    if (!t?.is_packaged) return 0;
+    return packagesTotal(l.cajas, parseInt(l.sueltos || '0', 10) || 0, t.packages_per_box);
+  }
 
   // Preferencias de este cliente (principal primero)
   const myPrefs = useMemo(
@@ -115,7 +130,7 @@ export default function RegisterDeliveryScreen() {
     if (inited.current) return;
     if (!eggTypes || preferences === undefined) return;
     inited.current = true;
-    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, precio: suggestedPriceFor(primaryPrefId) }]);
+    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, sueltos: '', precio: suggestedPriceFor(primaryPrefId) }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eggTypes, preferences, primaryPrefId]);
 
@@ -137,7 +152,8 @@ export default function RegisterDeliveryScreen() {
       const t = typeById(l.egg_type_id);
       const price = parseFloat(l.precio.replace(',', '.'));
       if (!t || !Number.isFinite(price) || price <= 0) return s;
-      return s + lineTotal(l.cajas, price, t.is_packaged, t.packages_per_box);
+      const pkgs = t.is_packaged ? linePackages(l) : null;
+      return s + lineTotalUnified(t.is_packaged, l.cajas, pkgs, t.packages_per_box, price);
     }, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lines, eggTypes]);
@@ -146,13 +162,18 @@ export default function RegisterDeliveryScreen() {
     setLines((prev) =>
       prev.some((l) => l.egg_type_id === id)
         ? prev.filter((l) => l.egg_type_id !== id)
-        : [...prev, { egg_type_id: id, cajas: 2, precio: suggestedPriceFor(id) }],
+        : [...prev, { egg_type_id: id, cajas: 2, sueltos: '', precio: suggestedPriceFor(id) }],
     );
   }
 
   function setCajas(id: string, value: number) {
     const v = Math.max(0, Math.min(99999, Math.floor(value) || 0));
     setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, cajas: v } : l)));
+  }
+
+  function setSueltos(id: string, value: string) {
+    const clean = value.replace(/[^0-9]/g, '');
+    setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, sueltos: clean } : l)));
   }
 
   function setPrecio(id: string, value: string) {
@@ -193,7 +214,11 @@ export default function RegisterDeliveryScreen() {
       }
     }
 
-    const activeLines = isDelivered ? lines.filter((l) => l.cajas > 0) : [];
+    const activeLines = isDelivered ? lines.filter((l) => {
+      const t = typeById(l.egg_type_id);
+      if (t?.is_packaged) return l.cajas > 0 || (parseInt(l.sueltos || '0', 10) || 0) > 0;
+      return l.cajas > 0;
+    }) : [];
 
     if (isDelivered && activeLines.length === 0) {
       Alert.alert('Falta la cantidad', 'Agregá al menos un tipo de huevo con cantidad.');
@@ -215,14 +240,17 @@ export default function RegisterDeliveryScreen() {
       }
     }
 
-    const items = activeLines.map((l) => {
+    const items: SaveItem[] = activeLines.map((l) => {
       const t = typeById(l.egg_type_id);
       const price = parseFloat(l.precio.replace(',', '.'));
+      const isPkg = !!t?.is_packaged;
+      const pkgs = isPkg ? linePackages(l) : null;
       return {
         egg_type_id: l.egg_type_id,
         cajas_plasticas: l.cajas,
+        packages: pkgs,
         unit_price: Number.isFinite(price) && price > 0 ? price : null,
-        line_total: t ? lineTotal(l.cajas, price, t.is_packaged, t.packages_per_box) : null,
+        line_total: t ? lineTotalUnified(isPkg, l.cajas, pkgs, t.packages_per_box, price) : null,
       };
     });
 
@@ -232,10 +260,14 @@ export default function RegisterDeliveryScreen() {
     if (isOnline && isDelivered) {
       const warnings: string[] = [];
       for (const it of items) {
+        const t = typeById(it.egg_type_id);
+        const isPkg = !!t?.is_packaged;
+        const want = isPkg ? (it.packages ?? 0) : it.cajas_plasticas;
         const disponible = stock.get(it.egg_type_id) ?? 0;
-        const nombre = eggTypes?.find((t) => t.id === it.egg_type_id)?.name ?? 'ese tipo';
+        const unit = isPkg ? 'paq' : 'cp';
+        const nombre = t?.name ?? 'ese tipo';
         if (disponible <= 0) warnings.push(`No hay ${nombre} en el camión.`);
-        else if (it.cajas_plasticas > disponible) warnings.push(`Solo hay ${disponible} cp de ${nombre} (querés ${it.cajas_plasticas}).`);
+        else if (want > disponible) warnings.push(`Solo hay ${disponible} ${unit} de ${nombre} (querés ${want}).`);
       }
       const enLocal = Math.max(0, boxBalance);
       if (cajasRecogidas > enLocal) warnings.push(`En el local hay ${enLocal} caja(s); querés recoger ${cajasRecogidas}.`);
@@ -422,9 +454,14 @@ export default function RegisterDeliveryScreen() {
               <View style={styles.linesWrap}>
                 {lines.map((l) => {
                   const t = eggTypes?.find((x) => x.id === l.egg_type_id);
-                  const disp = stock.get(l.egg_type_id) ?? 0;
+                  const isPkg = !!t?.is_packaged;
+                  const ppb = t?.packages_per_box ?? 0;
+                  const pkgs = isPkg ? packagesTotal(l.cajas, parseInt(l.sueltos || '0', 10) || 0, ppb) : 0;
+                  const disp = stock.get(l.egg_type_id) ?? 0;   // unidad base
+                  const unit = isPkg ? 'paq' : 'cp';
+                  const want = isPkg ? pkgs : l.cajas;
                   // Offline el stock puede estar desactualizado: no lo marcamos como error.
-                  const over = isOnline && l.cajas > disp;
+                  const over = isOnline && want > disp;
                   return (
                     <View key={l.egg_type_id} style={styles.lineGroup}>
                       <View style={styles.lineCard}>
@@ -432,8 +469,8 @@ export default function RegisterDeliveryScreen() {
                         <Text style={styles.lineName} numberOfLines={1}>{t?.name ?? 'Tipo'}</Text>
                         <Text style={[styles.lineStock, over && styles.lineStockOver]}>
                           {isOnline
-                            ? `en camión: ${disp} cp${over ? ' ⚠' : ''}`
-                            : `en camión: ${disp} cp · offline (puede estar desactualizado)`}
+                            ? `en camión: ${disp} ${unit}${over ? ' ⚠' : ''}`
+                            : `en camión: ${disp} ${unit} · offline (puede estar desactualizado)`}
                         </Text>
                       </View>
                       <View style={styles.qtyRow}>
@@ -460,8 +497,28 @@ export default function RegisterDeliveryScreen() {
                           <Text style={styles.qtyBtnText}>+</Text>
                         </TouchableOpacity>
                       </View>
-                      <Text style={styles.lineEquiv}>{formatCajonesFor(l.cajas, t?.is_packaged ?? false)} cj</Text>
+                      <Text style={styles.lineEquiv}>{isPkg ? `${pkgs} paq` : `${formatCajonesFor(l.cajas, false)} cj`}</Text>
                       </View>
+                      {isPkg && (
+                        <View style={styles.sueltosRow}>
+                          <Text style={styles.sueltosLbl}>Paquetes sueltos (menos de una caja)</Text>
+                          <TextInput
+                            style={styles.sueltosInput}
+                            value={l.sueltos}
+                            onChangeText={(txt) => setSueltos(l.egg_type_id, txt)}
+                            keyboardType="number-pad"
+                            placeholder="0"
+                            placeholderTextColor="#9ca3af"
+                            maxLength={4}
+                            selectTextOnFocus
+                          />
+                        </View>
+                      )}
+                      {isPkg && (
+                        <Text style={styles.pkgHint}>
+                          {l.cajas} caja(s) × {ppb} + {parseInt(l.sueltos || '0', 10) || 0} sueltos = {pkgs} paquetes
+                        </Text>
+                      )}
                       <View style={styles.priceRow}>
                         <Text style={styles.priceUnit}>
                           $/{t ? priceUnitLabel(t.is_packaged) : 'cajón'}{t?.min_price != null ? ` · mín ${t.min_price}` : ''}
@@ -476,7 +533,7 @@ export default function RegisterDeliveryScreen() {
                           selectTextOnFocus
                         />
                         <Text style={styles.priceLineTotal}>
-                          {(() => { const p = parseFloat(l.precio.replace(',', '.')); return formatMoney(t && Number.isFinite(p) && p > 0 ? lineTotal(l.cajas, p, t.is_packaged, t.packages_per_box) : 0); })()}
+                          {(() => { const p = parseFloat(l.precio.replace(',', '.')); return formatMoney(t && Number.isFinite(p) && p > 0 ? lineTotalUnified(isPkg, l.cajas, isPkg ? pkgs : null, t.packages_per_box, p) : 0); })()}
                         </Text>
                       </View>
                       {priceHints?.[l.egg_type_id] && priceHints[l.egg_type_id].options.length > 1 && (
@@ -699,6 +756,10 @@ const styles = StyleSheet.create({
   priceUnit: { flex: 1, fontSize: 11, color: '#6b7280', fontWeight: '600' },
   priceInput: { width: 90, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 15, fontWeight: '700', color: '#111827', padding: 0 },
   priceLineTotal: { minWidth: 72, textAlign: 'right', fontSize: 14, fontWeight: '800', color: '#059669' },
+  sueltosRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 2 },
+  sueltosLbl: { flex: 1, fontSize: 12, color: '#6b7280', fontWeight: '600' },
+  sueltosInput: { width: 70, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 15, fontWeight: '700', color: '#111827', padding: 0 },
+  pkgHint: { fontSize: 11, color: '#9ca3af', paddingHorizontal: 12, paddingTop: 4 },
   priceHistBtn: { paddingHorizontal: 12, paddingBottom: 10, marginTop: -2 },
   priceHistTxt: { fontSize: 12, color: '#1d4ed8', fontWeight: '700' },
   pModalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 24 },

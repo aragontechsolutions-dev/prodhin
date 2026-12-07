@@ -11,8 +11,10 @@ export interface DeliveryItemRow {
   egg_type_name: string | null;
   egg_type_color: 'rojo' | 'blanco' | null;
   is_packaged: boolean;
+  packages_per_box: number | null;
   unit_price: number | null;
   line_total: number | null;
+  packages: number | null;   // paquetes entregados (envasado); null = caja completa / suelto
 }
 
 export interface MyDeliveryRow {
@@ -56,14 +58,15 @@ interface RawDelivery {
     egg_type_id: string;
     unit_price: number | null;
     line_total: number | null;
-    egg_types: { name: string; color: 'rojo' | 'blanco' | null; is_packaged: boolean } | null;
+    packages: number | null;
+    egg_types: { name: string; color: 'rojo' | 'blanco' | null; is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
 }
 
 const SELECT = `
   id, customer_id, status, payment_method, total_amount, mode, cajas_recogidas, cajas_devueltas, notes, delivered_at,
   customers!customer_id(customer_type, first_name, last_name, business_name, tax_id),
-  delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, egg_types(name, color, is_packaged))
+  delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, egg_types(name, color, is_packaged, packages_per_box))
 `;
 
 function customerName(c: RawDelivery['customers']): string {
@@ -80,8 +83,10 @@ function mapRow(d: RawDelivery): MyDeliveryRow {
     egg_type_name: it.egg_types?.name ?? null,
     egg_type_color: it.egg_types?.color ?? null,
     is_packaged: it.egg_types?.is_packaged ?? false,
+    packages_per_box: it.egg_types?.packages_per_box ?? null,
     unit_price: it.unit_price ?? null,
     line_total: it.line_total ?? null,
+    packages: it.packages ?? null,
   }));
   return {
     id: d.id,
