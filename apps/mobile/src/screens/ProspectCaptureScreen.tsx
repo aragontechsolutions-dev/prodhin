@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput,
   Image, ActivityIndicator, Alert, Platform,
@@ -15,6 +15,7 @@ import { useMyProspects, useRegisterProspect } from '../hooks/useProspects';
 import { uploadProspectPhoto } from '../lib/prospects';
 import { showToast } from '../lib/toastStore';
 import { uuidv4 } from '../lib/uuid';
+import { saveProspectDraft, loadProspectDraft, clearProspectDraft } from '../lib/prospectDraft';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'ProspectCapture'>;
 
@@ -36,7 +37,41 @@ export default function ProspectCaptureScreen() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
-  const prospectId = useState(() => uuidv4())[0];
+  const [prospectId, setProspectId] = useState(() => uuidv4());
+  const restoring = useRef(true);
+
+  // Al entrar: si la app se reinició mientras la cámara estaba abierta (Android
+  // mató el proceso por memoria), restaurar el formulario y recuperar la foto.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const d = await loadProspectDraft();
+      if (!alive) return;
+      if (!d || !d.pendingPhotoOfferId) {
+        await clearProspectDraft();
+        restoring.current = false;
+        return;
+      }
+      setProspectId(d.prospectId);
+      setName(d.name); setAddress(d.address); setPhone(d.phone); setNotes(d.notes);
+      setHasComp(d.hasComp); setCoords(d.coords);
+      setOffers(d.offers.map((o) => ({ ...o, uploading: false })));
+      showToast('Recuperamos el formulario que estabas cargando', 'info');
+
+      let uri: string | null = null;
+      try {
+        const pending = await ImagePicker.getPendingResultAsync();
+        // Según la versión devuelve un resultado o una lista de resultados.
+        const r = (Array.isArray(pending) ? pending[0] : pending) as ImagePicker.ImagePickerResult | null | undefined;
+        if (r && !('code' in (r as object)) && !r.canceled && r.assets?.[0]?.uri) uri = r.assets[0].uri;
+      } catch { /* sin resultado pendiente */ }
+      restoring.current = false;
+      await saveProspectDraft({ ...d, pendingPhotoOfferId: null });
+      if (alive && uri) void handlePhoto(d.pendingPhotoOfferId, uri, d.prospectId);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function getLocation() {
     setLocating(true);
@@ -63,22 +98,38 @@ export default function ProspectCaptureScreen() {
     setOffers((o) => o.filter((x) => x.id !== id));
   }
 
-  async function takePhoto(offerId: string) {
-    if (!isOnline) { showToast('Sin conexión: la foto se puede subir con señal', 'info'); return; }
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (perm.status !== 'granted') { showToast('Sin permiso de cámara', 'error'); return; }
-    const res = await ImagePicker.launchCameraAsync({ quality: 0.5, allowsEditing: false });
-    if (res.canceled || !res.assets?.[0]) return;
-    const uri = res.assets[0].uri;
+  function draftSnapshot(pendingPhotoOfferId: string | null) {
+    return {
+      prospectId, name, address, phone, notes, hasComp, coords,
+      offers: offers.map((o) => ({ id: o.id, egg_type: o.egg_type, format: o.format, price: o.price, photo_uri: o.photo_uri, photo_path: o.photo_path })),
+      pendingPhotoOfferId,
+    };
+  }
+
+  async function handlePhoto(offerId: string, uri: string, pid: string) {
     setOffer(offerId, { photo_uri: uri, uploading: true });
     try {
-      const path = await uploadProspectPhoto(uri, prospectId);
+      const path = await uploadProspectPhoto(uri, pid);
       setOffer(offerId, { photo_path: path, uploading: false });
       showToast('Foto subida', 'success');
     } catch {
       setOffer(offerId, { uploading: false });
       showToast('No se pudo subir la foto', 'error');
     }
+  }
+
+  async function takePhoto(offerId: string) {
+    if (restoring.current) return;
+    if (!isOnline) { showToast('Sin conexión: la foto se puede subir con señal', 'info'); return; }
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (perm.status !== 'granted') { showToast('Sin permiso de cámara', 'error'); return; }
+    // Guardar el formulario ANTES de abrir la cámara: si Android cierra la app
+    // mientras la cámara está abierta, al volver se restaura todo.
+    await saveProspectDraft(draftSnapshot(offerId));
+    const res = await ImagePicker.launchCameraAsync({ quality: 0.5, allowsEditing: false });
+    await saveProspectDraft(draftSnapshot(null));
+    if (res.canceled || !res.assets?.[0]) return;
+    await handlePhoto(offerId, res.assets[0].uri, prospectId);
   }
 
   function submit() {
@@ -112,13 +163,14 @@ export default function ProspectCaptureScreen() {
       },
     );
     if (!isOnline) showToast('Prospecto guardado (se enviará al reconectar)', 'success');
+    void clearProspectDraft();
     navigation.goBack();
   }
 
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} activeOpacity={0.7}>
+        <TouchableOpacity onPress={() => { void clearProspectDraft(); navigation.goBack(); }} style={styles.backBtn} activeOpacity={0.7}>
           <Text style={styles.backBtnText}>← Volver</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>Nuevo potencial cliente</Text>

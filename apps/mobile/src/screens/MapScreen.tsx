@@ -29,6 +29,7 @@ import { getDisplayName } from '../types';
 import type { Customer } from '../types';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useAuth } from '../hooks/useAuth';
+import { hasPendingProspectPhoto } from '../lib/prospectDraft';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useInactivityTimer } from '../hooks/useInactivityTimer';
 import { useMyDeliveries } from '../hooks/useMyDeliveries';
@@ -700,6 +701,15 @@ export default function MapScreen() {
   const delegatedCustomers = myCustomers?.delegated ?? [];
   const allCustomers = [...ownCustomers, ...delegatedCustomers];
   const navigation = useNavigation<Nav>();
+
+  // Si Android cerró la app mientras la cámara de "Captar cliente" estaba
+  // abierta, al reiniciar volvemos a esa pantalla para recuperar la foto.
+  useEffect(() => {
+    hasPendingProspectPhoto().then((pending) => {
+      if (pending) navigation.navigate('ProspectCapture');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const webViewRef = useRef<WebView>(null);
