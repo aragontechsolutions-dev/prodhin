@@ -91,6 +91,16 @@ function CategoryTile({ index, name, color, cp, isPackaged }: { index: number; n
   );
 }
 
+function normalizeRow(d: MyDeliveryRow): MyDeliveryRow {
+  return {
+    ...d,
+    items: (d.items ?? []).map((it) => ({ ...it, expiry_date: it.expiry_date ?? null })),
+    returns: d.returns ?? [],
+    shelf: d.shelf ?? [],
+    maples_recogidas: d.maples_recogidas ?? 0,
+  };
+}
+
 function fmtIsoDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split('-');
   return `${d}/${m}/${y}`;
@@ -197,7 +207,10 @@ export default function DeliveriesHistoryScreen() {
 
   const { view, summary, categorySummary, totalCp, totalCajones } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const base = (deliveries ?? []).filter((d) => {
+    // Las filas pueden venir de la caché guardada por una versión anterior de
+    // la app (sin devoluciones/existencia/maples): se completan con valores
+    // vacíos para no romper el render.
+    const base = (deliveries ?? []).map(normalizeRow).filter((d) => {
       if (q) {
         const name = d.customer_name.toLowerCase();
         const rut = (d.customer_tax_id ?? '').toLowerCase();
