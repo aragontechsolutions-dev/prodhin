@@ -15,7 +15,8 @@
 #
 # Requisitos: gh (GitHub CLI) instalado y logueado (gh auth login), y git.
 # ⚠️ ANTES de correr esto: subí el número de versión en app.json y en
-#    src/lib/appVersion.ts (APP_VERSION), y generá la APK.
+#    src/lib/appVersion.ts (APP_VERSION), y generá la APK con
+#    .\apps\mobile\scripts\build-release.ps1 (sincroniza versionCode).
 # ─────────────────────────────────────────────────────────────────────────
 
 param(
@@ -45,6 +46,26 @@ if ([string]::IsNullOrWhiteSpace($ApkPath)) {
 if (-not (Test-Path $ApkPath)) {
   Write-Error "No encontre la APK en: $ApkPath`nGenera la APK primero o pasa -ApkPath con la ruta correcta."
 }
+
+# 0. Verificar que la APK sea realmente la versión que se va a publicar:
+#    el bundle JS de la APK debe contener APP_VERSION = $Version. Evita
+#    publicar una APK vieja (ej. compilada sin hacer git pull).
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$Zip = [System.IO.Compression.ZipFile]::OpenRead($ApkPath)
+try {
+  $Entry = $Zip.Entries | Where-Object { $_.FullName -eq "assets/index.android.bundle" } | Select-Object -First 1
+  if (-not $Entry) { Write-Error "La APK no tiene assets/index.android.bundle." }
+  $Reader = New-Object System.IO.BinaryReader($Entry.Open())
+  $Bytes = $Reader.ReadBytes([int]$Entry.Length)
+  $Reader.Close()
+} finally {
+  $Zip.Dispose()
+}
+$Text = [System.Text.Encoding]::ASCII.GetString($Bytes)
+if (-not $Text.Contains($Version)) {
+  Write-Error "La APK en $ApkPath NO es la version $Version (su codigo no contiene '$Version'). Hace git pull, genera la APK con build-release.ps1 y volve a publicar."
+}
+Write-Host "APK verificada: contiene la version $Version" -ForegroundColor Green
 
 # 1. Copiar/renombrar la APK a prodhin-<version>.apk (en la misma carpeta)
 $ApkDir = Split-Path -Parent $ApkPath
