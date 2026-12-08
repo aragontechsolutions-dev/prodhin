@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
 
 /**
  * Borrador de "Captar cliente".
@@ -33,6 +34,7 @@ export interface ProspectDraft {
   coords: { lat: number; lng: number } | null;
   offers: DraftOffer[];
   pendingPhotoOfferId: string | null;  // oferta para la que se abrió la cámara
+  cameraFilesBefore?: string[];         // archivos que ya había en cache/ImagePicker al abrir la cámara
   savedAt: number;
 }
 
@@ -65,4 +67,45 @@ export async function clearProspectDraft(): Promise<void> {
 export async function hasPendingProspectPhoto(): Promise<boolean> {
   const d = await loadProspectDraft();
   return !!d?.pendingPhotoOfferId;
+}
+
+// ── Recuperar la foto directamente del disco ────────────────
+// expo-image-picker (Android) crea el archivo de la foto en
+// <cache>/ImagePicker/ ANTES de abrir la cámara, y la cámara escribe ahí.
+// Aunque Android mate la app y se pierda el "resultado" de la cámara
+// (getPendingResultAsync devuelve null en varios equipos, ej. Xiaomi), el
+// archivo queda en el disco: lo buscamos ahí.
+
+const CAMERA_DIR = `${FileSystem.cacheDirectory ?? ''}ImagePicker/`;
+
+/** Nombres de archivo que hay hoy en la carpeta de la cámara. */
+export async function listCameraFiles(): Promise<string[]> {
+  try {
+    return await FileSystem.readDirectoryAsync(CAMERA_DIR);
+  } catch {
+    return []; // la carpeta todavía no existe
+  }
+}
+
+/**
+ * Busca la foto tomada para el borrador: un archivo nuevo (que no estaba al
+ * abrir la cámara), no vacío y modificado después de guardar el borrador.
+ * Devuelve la URI del más reciente, o null.
+ */
+export async function findRecoveredPhoto(d: ProspectDraft): Promise<string | null> {
+  const before = new Set(d.cameraFilesBefore ?? []);
+  const names = (await listCameraFiles()).filter((n) => !before.has(n));
+  let best: { uri: string; mtime: number } | null = null;
+  for (const n of names) {
+    const uri = CAMERA_DIR + n;
+    try {
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists || info.isDirectory || !info.size) continue;
+      const mtime = (info.modificationTime ?? 0) * 1000;
+      if (mtime < d.savedAt - 60_000) continue;
+      if (!best || mtime > best.mtime) best = { uri, mtime };
+    } catch { /* ignorar */ }
+  }
+  console.log('[prospect-photo] archivos nuevos en ImagePicker:', names.length, '→', best?.uri ?? 'ninguno');
+  return best?.uri ?? null;
 }

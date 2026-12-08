@@ -15,7 +15,7 @@ import { useMyProspects, useRegisterProspect } from '../hooks/useProspects';
 import { uploadProspectPhoto } from '../lib/prospects';
 import { showToast } from '../lib/toastStore';
 import { uuidv4 } from '../lib/uuid';
-import { saveProspectDraft, loadProspectDraft, clearProspectDraft } from '../lib/prospectDraft';
+import { saveProspectDraft, loadProspectDraft, clearProspectDraft, listCameraFiles, findRecoveredPhoto } from '../lib/prospectDraft';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'ProspectCapture'>;
 
@@ -58,13 +58,23 @@ export default function ProspectCaptureScreen() {
       setOffers(d.offers.map((o) => ({ ...o, uploading: false })));
       showToast('Recuperamos el formulario que estabas cargando', 'info');
 
+      // 1) Resultado que guardó expo-image-picker (puede llegar con demora).
       let uri: string | null = null;
-      try {
-        const pending = await ImagePicker.getPendingResultAsync();
-        // Según la versión devuelve un resultado o una lista de resultados.
-        const r = (Array.isArray(pending) ? pending[0] : pending) as ImagePicker.ImagePickerResult | null | undefined;
-        if (r && !('code' in (r as object)) && !r.canceled && r.assets?.[0]?.uri) uri = r.assets[0].uri;
-      } catch { /* sin resultado pendiente */ }
+      for (let attempt = 0; attempt < 3 && !uri; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 700));
+        try {
+          const pending = await ImagePicker.getPendingResultAsync();
+          // Según la versión devuelve un resultado o una lista de resultados.
+          const r = (Array.isArray(pending) ? pending[0] : pending) as ImagePicker.ImagePickerResult | null | undefined;
+          console.log('[prospect-photo] getPendingResultAsync intento', attempt + 1, JSON.stringify(r ?? null).slice(0, 300));
+          if (r && !('code' in (r as object)) && !r.canceled && r.assets?.[0]?.uri) uri = r.assets[0].uri;
+        } catch (e) {
+          console.log('[prospect-photo] getPendingResultAsync error', String(e));
+        }
+      }
+      // 2) Si Android perdió el resultado, buscar el archivo en el disco.
+      if (!uri) uri = await findRecoveredPhoto(d);
+      if (!uri) showToast('No se pudo recuperar la foto: tomala de nuevo', 'error');
       restoring.current = false;
       await saveProspectDraft({ ...d, pendingPhotoOfferId: null });
       if (alive && uri) void handlePhoto(d.pendingPhotoOfferId, uri, d.prospectId);
@@ -98,8 +108,9 @@ export default function ProspectCaptureScreen() {
     setOffers((o) => o.filter((x) => x.id !== id));
   }
 
-  function draftSnapshot(pendingPhotoOfferId: string | null) {
+  function draftSnapshot(pendingPhotoOfferId: string | null, cameraFilesBefore?: string[]) {
     return {
+      cameraFilesBefore,
       prospectId, name, address, phone, notes, hasComp, coords,
       offers: offers.map((o) => ({ id: o.id, egg_type: o.egg_type, format: o.format, price: o.price, photo_uri: o.photo_uri, photo_path: o.photo_path })),
       pendingPhotoOfferId,
@@ -125,7 +136,7 @@ export default function ProspectCaptureScreen() {
     if (perm.status !== 'granted') { showToast('Sin permiso de cámara', 'error'); return; }
     // Guardar el formulario ANTES de abrir la cámara: si Android cierra la app
     // mientras la cámara está abierta, al volver se restaura todo.
-    await saveProspectDraft(draftSnapshot(offerId));
+    await saveProspectDraft(draftSnapshot(offerId, await listCameraFiles()));
     const res = await ImagePicker.launchCameraAsync({ quality: 0.5, allowsEditing: false });
     await saveProspectDraft(draftSnapshot(null));
     if (res.canceled || !res.assets?.[0]) return;
