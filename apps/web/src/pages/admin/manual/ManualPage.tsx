@@ -12,6 +12,8 @@ const sections = [
   { id: 'stock', emoji: '🚚', label: 'Stock camiones' },
   { id: 'maples', emoji: '🧺', label: 'Maples' },
   { id: 'devoluciones', emoji: '♻️', label: 'Rotos y devoluciones' },
+  { id: 'devoluciones-clientes', emoji: '↩️', label: 'Devoluciones de clientes' },
+  { id: 'rotacion', emoji: '📈', label: 'Rotación por cliente' },
   { id: 'competencia', emoji: '🎯', label: 'Competencia' },
   { id: 'deudas', emoji: '💳', label: 'Deudas' },
   { id: 'descuadres', emoji: '🔎', label: 'Descuadres' },
@@ -447,7 +449,8 @@ export default function ManualPage() {
           <P>El sobrante pasa solo de un día a otro. Este stock además <strong>apalanca la "Carga del día"</strong> del chofer: la app sugiere cargar solo lo que falta (demanda estimada − lo que ya hay en el camión).</P>
           <P><strong>Envasados por paquete:</strong> como a los supermercados se les puede vender menos de una caja (ej. 10 de 12 paquetes), el stock de las categorías <strong>envasadas</strong> se cuenta en <strong>paquetes</strong> (1 caja = paquetes por caja). En esta pantalla verás los envasados en "paq" con su equivalente en cajas; los sueltos siguen en cajas plásticas (cp). Las cargas y recuentos se siguen registrando en cajas enteras.</P>
           <P><strong>Maples plásticos retornables:</strong> las categorías sueltas marcadas con "usa maples plásticos" (en Categorías) llevan un balance aparte por cliente: maples entregados (cajas × maples por caja) − maples recogidos. El chofer registra los maples recogidos en cada visita. El total en los locales se ve en Reportes.</P>
-          <P><strong>Devoluciones de envasado:</strong> cuando el local devuelve paquetes vencidos o rotos, el chofer los registra en la entrega (categoría, cantidad, fecha de vencimiento y motivo: vencimiento o merma). Quedan en Reportes (columna de devoluciones y en el CSV) y en Auditoría; no afectan el cobro ni el stock vendible.</P>
+          <P><strong>Devoluciones de envasado:</strong> cuando el local devuelve paquetes vencidos o rotos, el chofer los registra en la entrega (categoría, cantidad, fecha de vencimiento y motivo: vencimiento o merma). Quedan en Reportes (columna de devoluciones y en el CSV) y en Auditoría; no afectan el cobro ni el stock vendible. Si un mismo producto vuelve con <strong>distintas fechas</strong> (ej. 3 paquetes de Huevital x6: uno vence 06/12 y otro 10/12), se carga <strong>una línea por fecha</strong> (botón "＋ otra fecha" en la app).</P>
+          <P><strong>Vencimiento de lo entregado:</strong> en cada línea de envasado el chofer puede cargar la fecha de vencimiento de lo que deja. Se ve en Reportes ("Ver detalle"), en la corrección de la entrega y se usa para alertar riesgo de vencimiento en Rotación por cliente.</P>
           <SubTitle>Cargas y recuentos (solo admin)</SubTitle>
           <P>Las <strong>cargas</strong> (lo que sube al camión) y los <strong>recuentos</strong> (contar físicamente y fijar el valor real) los registra únicamente el administrador desde acá. El chofer solo <strong>ve</strong> su stock en la app.</P>
           <Steps items={[
@@ -487,6 +490,39 @@ export default function ManualPage() {
             'Aprobás (o rechazás, con nota). El chofer recibe el aviso.',
           ]} />
           <Tip>Todo queda en Auditoría ("Rotos y devoluciones" y su detalle): lo declarado, lo devuelto y las fechas de caducidad.</Tip>
+        </section>
+
+        {/* Devoluciones de clientes */}
+        <section id="devoluciones-clientes" className="bg-white dark:bg-gray-900 rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-gray-800 scroll-mt-6">
+          <SectionTitle>↩️ Devoluciones de clientes</SectionTitle>
+          <P>Lista los envasados que los <strong>clientes</strong> devolvieron en las visitas (vencidos o merma), separado de "Rotos y devoluciones" (que es lo que el chofer devuelve a la empresa). Es solo registro: no vuelven al stock vendible ni cambian el cobro.</P>
+          <Steps items={[
+            'Filtrá por fechas, chofer, producto, motivo (vencido / merma) o cliente.',
+            'Arriba ves el total de paquetes devueltos, cuántos por vencimiento y cuántos por merma.',
+            '"Por producto y fecha de vencimiento" agrupa lo devuelto (ej. Huevital x6 · 06/12/2026 · 2 paq).',
+            '"Clientes que más devuelven" te ayuda a detectar a quién le estás dejando de más.',
+          ]} />
+        </section>
+
+        {/* Rotación por cliente */}
+        <section id="rotacion" className="bg-white dark:bg-gray-900 rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-gray-800 scroll-mt-6">
+          <SectionTitle>📈 Rotación por cliente</SectionTitle>
+          <P>Mide cuánto vende realmente cada cliente de cada envasado, para entregarle lo que necesita y que no termine devolviendo por vencimiento.</P>
+          <SubTitle>De dónde sale</SubTitle>
+          <P>En cada visita el chofer carga en la app <strong>"Existencia en el local"</strong>: cuántos paquetes le <strong>quedan</strong> al cliente de cada producto (antes de entregar). Con eso:</P>
+          <div className="bg-gray-50 dark:bg-gray-800 rounded-xl p-4 mb-3 text-sm text-gray-700 dark:text-gray-300 font-medium">
+            Vendido = (lo que quedaba + lo entregado en la visita anterior) − devuelto − lo que queda hoy
+          </div>
+          <P>Ej: a El Dorado (sucursal 950) se le entregaron el martes 20 cp de Huevital x6 = 480 paquetes. En la visita siguiente le quedaban 250 → vendió 230 en esos días; se le entregaron 48 más.</P>
+          <SubTitle>Qué muestra</SubTitle>
+          <Steps items={[
+            'Productos que más se mueven (paquetes por semana sumando todos los clientes).',
+            'Por cliente y producto: última entrega (y su vencimiento), último conteo, cuánto vende por día, stock estimado hoy y cantidad sugerida.',
+            'Sugerido = lo que vende por día × días entre visitas − lo que todavía tiene.',
+            '⚠ Riesgo de vencimiento: con la rotación actual, el stock del local no se vende antes de la fecha de vencimiento de la última entrega.',
+            'Clic en una fila para ver el historial de intervalos medidos.',
+          ]} />
+          <Tip>Cuantos más conteos cargue el chofer, más precisa es la rotación. Si en una visita no cuenta, el cálculo usa el siguiente conteo disponible. La app le muestra al chofer el mismo sugerido al registrar la entrega.</Tip>
         </section>
 
         {/* Competencia */}

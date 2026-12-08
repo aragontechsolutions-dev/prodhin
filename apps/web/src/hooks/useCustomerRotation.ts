@@ -1,0 +1,89 @@
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '../lib/supabase';
+import { avgVisitGap, computeSellThrough, type ProductInsight, type VisitData } from '../lib/sellthrough';
+
+export interface CustomerRotation {
+  customer_id: string;
+  visits: number;
+  lastVisitAt: string;
+  avgGapDays: number | null;
+  products: ProductInsight[];       // sólo envasados (unidad: paquetes)
+}
+
+interface Raw {
+  customer_id: string;
+  delivered_at: string;
+  status: string;
+  delivery_items: {
+    egg_type_id: string;
+    cajas_plasticas: number;
+    packages: number | null;
+    expiry_date: string | null;
+    egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
+  }[];
+  delivery_returns: { egg_type_id: string; qty: number }[];
+  delivery_shelf_counts: { egg_type_id: string; remaining: number }[];
+}
+
+/**
+ * Rotación de producto en el local de cada cliente: a partir de lo entregado,
+ * lo devuelto y lo que le quedaba en cada visita (existencia contada por el
+ * chofer). Analiza las visitas de los últimos `days` días.
+ */
+export function useCustomerRotation(days: number) {
+  return useQuery({
+    queryKey: ['customer-rotation', days],
+    queryFn: async (): Promise<CustomerRotation[]> => {
+      const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const { data, error } = await supabase
+        .from('deliveries')
+        .select(`
+          customer_id, delivered_at, status,
+          delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
+          delivery_returns(egg_type_id, qty),
+          delivery_shelf_counts(egg_type_id, remaining)
+        `)
+        .gte('delivered_at', since)
+        .neq('status', 'cliente_ausente')
+        .order('delivered_at', { ascending: true })
+        .limit(10000);
+      if (error) throw error;
+
+      const byCustomer = new Map<string, VisitData[]>();
+      for (const d of (data ?? []) as unknown as Raw[]) {
+        const delivered = d.status === 'entregado'
+          ? (d.delivery_items ?? [])
+            .filter((it) => it.egg_types?.is_packaged)
+            .map((it) => ({
+              egg_type_id: it.egg_type_id,
+              qty: it.packages ?? it.cajas_plasticas * (it.egg_types?.packages_per_box ?? 0),
+              expiry_date: it.expiry_date,
+            }))
+          : [];
+        const v: VisitData = {
+          at: d.delivered_at,
+          delivered,
+          returned: (d.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty })),
+          shelf: (d.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining })),
+        };
+        const arr = byCustomer.get(d.customer_id) ?? [];
+        arr.push(v);
+        byCustomer.set(d.customer_id, arr);
+      }
+
+      const out: CustomerRotation[] = [];
+      for (const [customer_id, visits] of byCustomer) {
+        const insight = computeSellThrough(visits);
+        if (insight.size === 0) continue;
+        out.push({
+          customer_id,
+          visits: visits.length,
+          lastVisitAt: visits[visits.length - 1].at,
+          avgGapDays: avgVisitGap(visits),
+          products: [...insight.values()],
+        });
+      }
+      return out;
+    },
+  });
+}

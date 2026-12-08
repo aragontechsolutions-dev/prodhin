@@ -19,6 +19,8 @@ import CompetitionPage from './pages/admin/competition/CompetitionPage';
 import DebtsPage from './pages/admin/debts/DebtsPage';
 import DiscrepanciesPage from './pages/admin/discrepancies/DiscrepanciesPage';
 import AuditPage from './pages/admin/audit/AuditPage';
+import CustomerReturnsPage from './pages/admin/customerreturns/CustomerReturnsPage';
+import RotationPage from './pages/admin/rotation/RotationPage';
 import ManualPage from './pages/admin/manual/ManualPage';
 import CustomerIntakePage from './pages/public/CustomerIntakePage';
 
@@ -79,6 +81,8 @@ function App() {
           <Route path="/admin/stock" element={<StockPage />} />
           <Route path="/admin/maples" element={<MapleReturnsPage />} />
           <Route path="/admin/devoluciones" element={<EggReturnsPage />} />
+          <Route path="/admin/devoluciones-clientes" element={<CustomerReturnsPage />} />
+          <Route path="/admin/rotacion" element={<RotationPage />} />
           <Route path="/admin/competencia" element={<CompetitionPage />} />
           <Route path="/admin/deudas" element={<DebtsPage />} />
           <Route path="/admin/descuadres" element={<DiscrepanciesPage />} />

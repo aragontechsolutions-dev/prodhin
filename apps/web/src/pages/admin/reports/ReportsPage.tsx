@@ -16,6 +16,7 @@ import { formatCajonesFor, formatMoney } from '../../../lib/pricing';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import EditDeliveryModal from './EditDeliveryModal';
+import DeliveryDetailModal, { fmtIsoDate } from './DeliveryDetailModal';
 
 function isoDate(d: Date): string {
   return d.toISOString().split('T')[0];
@@ -62,7 +63,7 @@ function itemsSummary(row: DeliveryRow): string {
     .map((it) => {
       if (it.is_packaged) {
         const pkgs = it.packages != null ? it.packages : it.cajas_plasticas * (it.packages_per_box ?? 0);
-        return `${it.egg_type_name ?? '¿?'} (${pkgs} paq)`;
+        return `${it.egg_type_name ?? '¿?'} (${pkgs} paq${it.expiry_date ? `, vence ${fmtIsoDate(it.expiry_date)}` : ''})`;
       }
       return `${it.egg_type_name ?? '¿?'} (${formatCajonesFor(it.cajas_plasticas, false)} cj)`;
     })
@@ -72,7 +73,7 @@ function itemsSummary(row: DeliveryRow): string {
 function returnsSummary(row: DeliveryRow): string {
   if (!row.returns || row.returns.length === 0) return '';
   return row.returns
-    .map((r) => `${r.egg_type_name ?? '¿?'} ${r.qty} paq (${r.reason === 'merma' ? 'merma' : 'venc.'}${r.expiry_date ? ` ${r.expiry_date}` : ''})`)
+    .map((r) => `${r.egg_type_name ?? '¿?'} ${r.qty} paq (${r.reason === 'merma' ? 'merma' : 'venc.'}${r.expiry_date ? ` ${fmtIsoDate(r.expiry_date)}` : ''})`)
     .join(', ');
 }
 
@@ -90,6 +91,7 @@ export default function ReportsPage() {
   const [eggTypeId, setEggTypeId] = useState('');
   const [customerQuery, setCustomerQuery] = useState('');
   const [editing, setEditing] = useState<DeliveryRow | null>(null);
+  const [viewing, setViewing] = useState<DeliveryRow | null>(null);
 
   const { data: users } = useUsers();
   const { data: eggTypes } = useEggTypes();
@@ -594,7 +596,13 @@ export default function ReportsPage() {
                           <td className="px-5 py-3 text-right font-semibold text-gray-900 dark:text-gray-100">
                             {r.status === 'entregado' && r.total_amount > 0 ? formatMoney(r.total_amount) : '—'}
                           </td>
-                          <td className="px-5 py-3 text-right">
+                          <td className="px-5 py-3 text-right whitespace-nowrap">
+                            <button
+                              onClick={() => setViewing(r)}
+                              className="text-xs font-semibold text-gray-600 dark:text-gray-300 hover:underline mr-3"
+                            >
+                              Ver detalle
+                            </button>
                             <button
                               onClick={() => setEditing(r)}
                               className="text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline"
@@ -641,6 +649,7 @@ export default function ReportsPage() {
       )}
 
       <EditDeliveryModal delivery={editing} onClose={() => setEditing(null)} />
+      <DeliveryDetailModal delivery={viewing} onClose={() => setViewing(null)} />
     </div>
   );
 }

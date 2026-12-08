@@ -100,6 +100,24 @@ const navItems = [
     ),
   },
   {
+    to: '/admin/devoluciones-clientes',
+    label: 'Devoluciones clientes',
+    icon: (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7h13a4 4 0 010 8H9m0 0l3 3m-3-3l3-3" />
+      </svg>
+    ),
+  },
+  {
+    to: '/admin/rotacion',
+    label: 'Rotación por cliente',
+    icon: (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+      </svg>
+    ),
+  },
+  {
     to: '/admin/competencia',
     label: 'Competencia',
     icon: (
