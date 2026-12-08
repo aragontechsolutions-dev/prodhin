@@ -28,6 +28,7 @@ export interface DeliveryItemRow {
   unit_price: number | null;
   line_total: number | null;
   packages: number | null;
+  expiry_date: string | null;
 }
 
 export interface DeliveryRow {
@@ -47,6 +48,7 @@ export interface DeliveryRow {
   delivered_at: string;
   items: DeliveryItemRow[];
   returns: { egg_type_name: string | null; qty: number; expiry_date: string | null; reason: string }[];
+  shelf: { egg_type_name: string | null; remaining: number }[];
   total_cajas_plasticas: number;
 }
 
@@ -74,6 +76,7 @@ interface RawDelivery {
   notes: string | null;
   delivered_at: string;
   delivery_returns: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
+  delivery_shelf_counts: { remaining: number; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -88,6 +91,7 @@ interface RawDelivery {
     unit_price: number | null;
     line_total: number | null;
     packages: number | null;
+    expiry_date: string | null;
     egg_types: { name: string; color: 'rojo' | 'blanco' | null; is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
 }
@@ -119,8 +123,9 @@ export function useDeliveries(filters: DeliveryFilters) {
           id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, maples_recogidas, payment_method, total_amount, notes, delivered_at,
           customers!customer_id(customer_type, first_name, last_name, business_name),
           profiles!driver_id(full_name),
-          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, egg_types(name, color, is_packaged, packages_per_box)),
-          delivery_returns(qty, expiry_date, reason, egg_types(name))
+          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box)),
+          delivery_returns(qty, expiry_date, reason, egg_types(name)),
+          delivery_shelf_counts(remaining, egg_types(name))
         `)
         .gte('delivered_at', fromTs)
         .lte('delivered_at', toTs)
@@ -144,6 +149,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           unit_price: it.unit_price ?? null,
           line_total: it.line_total ?? null,
           packages: it.packages ?? null,
+          expiry_date: it.expiry_date ?? null,
         }));
         return {
           id: d.id,
@@ -164,6 +170,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           returns: (d.delivery_returns ?? []).map((r) => ({
             egg_type_name: r.egg_types?.name ?? null, qty: r.qty, expiry_date: r.expiry_date, reason: r.reason,
           })),
+          shelf: (d.delivery_shelf_counts ?? []).map((sc) => ({ egg_type_name: sc.egg_types?.name ?? null, remaining: sc.remaining })),
           total_cajas_plasticas: items.reduce((s, it) => s + it.cajas_plasticas, 0),
         };
       });
@@ -191,6 +198,7 @@ export interface UpdateDeliveryItemInput {
   egg_type_id: string;
   cajas_plasticas: number;
   packages: number | null;   // envasado: paquetes entregados; null = caja completa / suelto
+  expiry_date: string | null;
   unit_price: number | null;
   is_packaged: boolean;
   packages_per_box: number | null;
@@ -224,6 +232,7 @@ export function useUpdateDelivery() {
             egg_type_id: it.egg_type_id,
             cajas_plasticas: it.cajas_plasticas,
             packages: it.is_packaged ? it.packages : null,
+            expiry_date: it.is_packaged ? it.expiry_date : null,
             unit_price: it.unit_price ?? null,
             line_total: lt,
           };

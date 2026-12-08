@@ -91,6 +91,11 @@ function CategoryTile({ index, name, color, cp, isPackaged }: { index: number; n
   );
 }
 
+function fmtIsoDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
 function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | null; onClose: () => void }) {
   const delivered = d?.status === 'entregado';
   return (
@@ -118,12 +123,33 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                           ? `${it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0)} paq`
                           : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
                         {it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
+                        {it.expiry_date ? ` · vence ${fmtIsoDate(it.expiry_date)}` : ''}
                       </Text>
                     </View>
                   ))}
                   <View style={styles.detailRow}><Text style={styles.detailLbl}>Modo</Text><Text style={styles.detailVal}>{d.mode === 'cp' ? 'Deja cajas plásticas' : 'En cartones'}</Text></View>
                   <View style={styles.detailRow}><Text style={styles.detailLbl}>Cajas recogidas</Text><Text style={styles.detailVal}>{d.cajas_recogidas}</Text></View>
                   {d.mode === 'cp' && <View style={styles.detailRow}><Text style={styles.detailLbl}>Devueltas en el acto</Text><Text style={styles.detailVal}>{d.cajas_devueltas}</Text></View>}
+                  {d.maples_recogidas > 0 && <View style={styles.detailRow}><Text style={styles.detailLbl}>Maples plásticos recogidos</Text><Text style={styles.detailVal}>{d.maples_recogidas}</Text></View>}
+                </>
+              )}
+              {d.shelf.length > 0 && (
+                <>
+                  <Text style={styles.detailSection}>Existencia en el local (al llegar)</Text>
+                  {d.shelf.map((sh, i) => (
+                    <View key={i} style={styles.detailRow}><Text style={styles.detailLbl}>{sh.egg_type_name ?? 'Categoría'}</Text><Text style={styles.detailVal}>{sh.remaining} paq</Text></View>
+                  ))}
+                </>
+              )}
+              {d.returns.length > 0 && (
+                <>
+                  <Text style={styles.detailSection}>Devoluciones</Text>
+                  {d.returns.map((r, i) => (
+                    <View key={i} style={styles.detailRow}>
+                      <Text style={styles.detailLbl}>{r.egg_type_name ?? 'Categoría'} · {r.reason === 'merma' ? 'merma' : 'vencimiento'}{r.expiry_date ? ` (${fmtIsoDate(r.expiry_date)})` : ''}</Text>
+                      <Text style={styles.detailVal}>{r.qty} paq</Text>
+                    </View>
+                  ))}
                 </>
               )}
               {d.notes ? <><Text style={styles.detailSection}>Notas</Text><Text style={styles.detailNotes}>{d.notes}</Text></> : null}
@@ -272,6 +298,13 @@ export default function DeliveriesHistoryScreen() {
               </View>
             ))}
           </View>
+        )}
+        {(d.returns.length > 0 || d.shelf.length > 0) && (
+          <Text style={styles.extraInfo}>
+            {d.returns.length > 0 ? `↩ ${d.returns.reduce((s, r) => s + r.qty, 0)} paq devueltos` : ''}
+            {d.returns.length > 0 && d.shelf.length > 0 ? ' · ' : ''}
+            {d.shelf.length > 0 ? '📋 existencia contada' : ''}
+          </Text>
         )}
         <Text style={styles.verDetalle}>Ver detalle ›</Text>
       </TouchableOpacity>
@@ -539,6 +572,7 @@ const styles = StyleSheet.create({
   itemDot: { width: 8, height: 8, borderRadius: 4 },
   itemText: { fontSize: 12, fontWeight: '600', color: '#374151' },
   verDetalle: { fontSize: 12, color: '#1d4ed8', fontWeight: '700', marginTop: 4 },
+  extraInfo: { fontSize: 12, color: '#9f1239', fontWeight: '600', marginTop: 2 },
   pager: { marginTop: 10, gap: 10 },
   pagerSizes: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   pagerLbl: { fontSize: 12, color: '#6b7280', fontWeight: '600' },

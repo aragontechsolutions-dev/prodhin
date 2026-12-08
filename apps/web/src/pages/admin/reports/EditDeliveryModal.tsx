@@ -8,7 +8,7 @@ import { priceUnitLabel } from '../../../lib/pricing';
 
 const STATUSES: DeliveryStatus[] = ['entregado', 'cliente_ausente', 'rechazado', 'sin_stock'];
 
-interface EditItem { egg_type_id: string; cajas: number; sueltos: string; price: string }
+interface EditItem { egg_type_id: string; cajas: number; sueltos: string; price: string; vence: string }
 
 export default function EditDeliveryModal({ delivery, onClose }: { delivery: DeliveryRow | null; onClose: () => void }) {
   const { data: eggTypes } = useEggTypes();
@@ -32,7 +32,7 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
     setItems(delivery.items.map((it) => {
       const ppb = it.packages_per_box ?? 0;
       const sueltos = it.is_packaged && it.packages != null ? Math.max(0, it.packages - it.cajas_plasticas * ppb) : 0;
-      return { egg_type_id: it.egg_type_id, cajas: it.cajas_plasticas, sueltos: sueltos ? String(sueltos) : '', price: it.unit_price != null ? String(it.unit_price) : '' };
+      return { egg_type_id: it.egg_type_id, cajas: it.cajas_plasticas, sueltos: sueltos ? String(sueltos) : '', price: it.unit_price != null ? String(it.unit_price) : '', vence: it.expiry_date ?? '' };
     }));
     setReason('');
   }, [delivery]);
@@ -48,7 +48,7 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
   }
   function addItem() {
     const first = active[0]?.id ?? '';
-    setItems((prev) => [...prev, { egg_type_id: first, cajas: 0, sueltos: '', price: '' }]);
+    setItems((prev) => [...prev, { egg_type_id: first, cajas: 0, sueltos: '', price: '', vence: '' }]);
   }
 
   async function save() {
@@ -88,6 +88,7 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
             egg_type_id: it.egg_type_id,
             cajas_plasticas: it.cajas,
             packages,
+            expiry_date: isPkg && it.vence ? it.vence : null,
             unit_price: Number.isFinite(price) && price > 0 ? price : null,
             is_packaged: isPkg,
             packages_per_box: t?.packages_per_box ?? null,
@@ -168,6 +169,15 @@ export default function EditDeliveryModal({ delivery, onClose }: { delivery: Del
                           placeholder="+paq"
                           className="w-16 text-sm px-2 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800 dark:text-gray-100 text-center"
                           title="Paquetes sueltos extra (menos de una caja)"
+                        />
+                      )}
+                      {t?.is_packaged && (
+                        <input
+                          type="date"
+                          value={it.vence}
+                          onChange={(e) => setItem(i, { vence: e.target.value })}
+                          className="w-36 text-sm px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-gray-100"
+                          title="Vencimiento de lo entregado"
                         />
                       )}
                       <input

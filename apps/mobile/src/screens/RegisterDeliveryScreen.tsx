@@ -25,6 +25,8 @@ import { useBoxBalances } from '../hooks/useBoxBalances';
 import { useMapleBalances } from '../hooks/useMapleBalances';
 import { useCustomerDebt } from '../hooks/useDebts';
 import { useCustomerPriceHistory } from '../hooks/useCustomerPriceHistory';
+import { useCustomerShelfInsight } from '../hooks/useCustomerShelfInsight';
+import { suggestedQty } from '../lib/sellthrough';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
 import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
@@ -46,6 +48,7 @@ interface SaveItem {
   packages: number | null;
   unit_price: number | null;
   line_total: number | null;
+  expiry_date: string | null;
 }
 
 const STATUS_OPTIONS: { value: DeliveryStatus; label: string }[] = [
@@ -75,12 +78,13 @@ export default function RegisterDeliveryScreen() {
   const mapleBalance = mapleBalances?.[c.id] ?? 0;
   const { data: debt } = useCustomerDebt(c.id);
   const { data: priceHints } = useCustomerPriceHistory(c.id);
+  const { data: shelfInsight } = useCustomerShelfInsight(c.id);
   const createDelivery = useCreateDelivery();
   const addPref = useAddPreference();
 
   const [status, setStatus] = useState<DeliveryStatus>('entregado');
   // Una línea por tipo: cajas enteras + (envasado) paquetes sueltos extra + precio
-  const [lines, setLines] = useState<{ egg_type_id: string; cajas: number; sueltos: string; precio: string }[]>([]);
+  const [lines, setLines] = useState<{ egg_type_id: string; cajas: number; sueltos: string; precio: string; vence: string }[]>([]);
   const [payment, setPayment] = useState<PaymentMethod>('efectivo');
   const [mode, setMode] = useState<DeliveryMode>('cp');
   const [cajasRecogidas, setCajasRecogidas] = useState(0);
@@ -89,6 +93,8 @@ export default function RegisterDeliveryScreen() {
   const [notes, setNotes] = useState('');
   // Devoluciones de envasado (vencidos/merma) registradas en la entrega
   const [returns, setReturns] = useState<{ id: string; egg_type_id: string; qty: string; expiry: string; reason: ReturnReason }[]>([]);
+  // Existencia en el local al llegar (paquetes por categoría envasada)
+  const [shelf, setShelf] = useState<Record<string, string>>({});
   // Tipo de huevo cuyo historial de precios se está viendo (modal)
   const [priceInfoFor, setPriceInfoFor] = useState<string | null>(null);
 
@@ -112,6 +118,8 @@ export default function RegisterDeliveryScreen() {
   );
 
   const isDelivered = status === 'entregado';
+  // Conteo de existencia y devoluciones: en cualquier visita menos "cliente ausente"
+  const canCount = status !== 'cliente_ausente';
 
   // Paquetes totales de una línea envasada (cajas × paq/caja + sueltos).
   function linePackages(l: { egg_type_id: string; cajas: number; sueltos: string }): number {
@@ -136,7 +144,7 @@ export default function RegisterDeliveryScreen() {
     if (inited.current) return;
     if (!eggTypes || preferences === undefined) return;
     inited.current = true;
-    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, sueltos: '', precio: suggestedPriceFor(primaryPrefId) }]);
+    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, sueltos: '', precio: suggestedPriceFor(primaryPrefId), vence: '' }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eggTypes, preferences, primaryPrefId]);
 
@@ -168,7 +176,7 @@ export default function RegisterDeliveryScreen() {
     setLines((prev) =>
       prev.some((l) => l.egg_type_id === id)
         ? prev.filter((l) => l.egg_type_id !== id)
-        : [...prev, { egg_type_id: id, cajas: 2, sueltos: '', precio: suggestedPriceFor(id) }],
+        : [...prev, { egg_type_id: id, cajas: 2, sueltos: '', precio: suggestedPriceFor(id), vence: '' }],
     );
   }
 
@@ -195,6 +203,19 @@ export default function RegisterDeliveryScreen() {
   );
   const envasadoTypes = (eggTypes ?? []).filter((t) => t.is_packaged);
 
+  // Envasados para contar existencia: los que el cliente ya tuvo + los de esta entrega
+  const shelfTypes = useMemo(() => {
+    const ids = new Set<string>(Object.keys(shelfInsight?.byType ?? {}));
+    lines.forEach((l) => ids.add(l.egg_type_id));
+    return (eggTypes ?? []).filter((t) => t.is_packaged && ids.has(t.id));
+  }, [shelfInsight, lines, eggTypes]);
+
+  function fmtShortDate(iso: string | null): string {
+    if (!iso) return '—';
+    const d = iso.length <= 10 ? new Date(`${iso}T12:00:00`) : new Date(iso);
+    return d.toLocaleDateString('es-UY', { day: '2-digit', month: '2-digit' });
+  }
+
   function addReturn() {
     const first = envasadoTypes[0]?.id ?? '';
     setReturns((p) => [...p, { id: uuidv4(), egg_type_id: first, qty: '', expiry: '', reason: 'vencimiento' }]);
@@ -204,6 +225,23 @@ export default function RegisterDeliveryScreen() {
   }
   function removeReturn(id: string) {
     setReturns((p) => p.filter((r) => r.id !== id));
+  }
+  // Misma categoría con otra fecha de vencimiento (ej. 2 paq venc. 06/12 y 1 paq venc. 10/12)
+  function duplicateReturn(id: string) {
+    setReturns((p) => {
+      const src = p.find((r) => r.id === id);
+      if (!src) return p;
+      const idx = p.findIndex((r) => r.id === id);
+      const copy = { id: uuidv4(), egg_type_id: src.egg_type_id, qty: '', expiry: '', reason: src.reason };
+      return [...p.slice(0, idx + 1), copy, ...p.slice(idx + 1)];
+    });
+  }
+  function setVence(id: string, value: string) {
+    const clean = value.replace(/[^0-9/]/g, '');
+    setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, vence: clean } : l)));
+  }
+  function setShelfCount(id: string, value: string) {
+    setShelf((s) => ({ ...s, [id]: value.replace(/[^0-9]/g, '') }));
   }
   // "DD/MM/AAAA" → "YYYY-MM-DD" (o null si no es válida)
   function toIsoDate(s: string): string | null {
@@ -283,6 +321,7 @@ export default function RegisterDeliveryScreen() {
         packages: pkgs,
         unit_price: Number.isFinite(price) && price > 0 ? price : null,
         line_total: t ? lineTotalUnified(isPkg, l.cajas, pkgs, t.packages_per_box, price) : null,
+        expiry_date: isPkg ? toIsoDate(l.vence) : null,
       };
     });
 
@@ -350,7 +389,9 @@ export default function RegisterDeliveryScreen() {
         notes: notes.trim() || null,
         delivered_at: new Date().toISOString(),
         items,
-        returns: isDelivered
+        // Devoluciones y existencia se pueden registrar aunque no haya venta
+        // (ej. "No quiso" porque todavía tenía producto); no con cliente ausente.
+        returns: canCount
           ? returns
               .filter((r) => r.egg_type_id && (parseInt(r.qty, 10) || 0) > 0)
               .map((r) => ({
@@ -359,6 +400,11 @@ export default function RegisterDeliveryScreen() {
                 expiry_date: toIsoDate(r.expiry),
                 reason: r.reason,
               }))
+          : [],
+        shelf: canCount
+          ? Object.entries(shelf)
+              .filter(([, v]) => v !== '')
+              .map(([egg_type_id, v]) => ({ egg_type_id, remaining: parseInt(v, 10) || 0 }))
           : [],
       },
       {
@@ -467,6 +513,71 @@ export default function RegisterDeliveryScreen() {
           ))}
         </View>
 
+        {/* Existencia en el local (antes de entregar) + rotación */}
+        {canCount && shelfTypes.length > 0 && (
+          <>
+            <Text style={styles.label}>Existencia en el local</Text>
+            <Text style={styles.subHint}>Contá cuántos paquetes le quedan al cliente ANTES de entregar. Con eso calculamos cuánto vendió y cuánto conviene dejarle.</Text>
+            {shelfTypes.map((t) => {
+              const ins = shelfInsight?.byType[t.id];
+              const raw = shelf[t.id] ?? '';
+              const remNow = raw === '' ? null : parseInt(raw, 10) || 0;
+              const returnedToday = returns
+                .filter((r) => r.egg_type_id === t.id)
+                .reduce((s, r) => s + (parseInt(r.qty, 10) || 0), 0);
+              const soldSince = ins?.stockAfterLastVisit != null && remNow != null
+                ? Math.max(0, ins.stockAfterLastVisit - remNow - returnedToday)
+                : null;
+              const sug = suggestedQty(ins?.ratePerDay ?? null, shelfInsight?.avgGapDays ?? null, remNow ?? ins?.estimatedStockNow ?? null);
+              const ppb = t.packages_per_box ?? 0;
+              return (
+                <View key={t.id} style={styles.shelfCard}>
+                  <View style={styles.shelfTop}>
+                    <Text style={styles.shelfName} numberOfLines={1}>{t.name}</Text>
+                    <View style={styles.shelfInputWrap}>
+                      <Text style={styles.shelfInputLbl}>Le quedan</Text>
+                      <TextInput
+                        style={styles.shelfInput}
+                        value={raw}
+                        onChangeText={(v) => setShelfCount(t.id, v)}
+                        keyboardType="number-pad"
+                        placeholder="paq"
+                        placeholderTextColor="#9ca3af"
+                        maxLength={5}
+                        selectTextOnFocus
+                      />
+                    </View>
+                  </View>
+                  {ins ? (
+                    <>
+                      <Text style={styles.shelfInfo}>
+                        Última entrega {fmtShortDate(ins.lastDeliveredAt)}: {ins.lastDelivered} paq
+                        {ins.lastRemaining != null ? ` · último conteo ${fmtShortDate(ins.lastCountAt)}: quedaban ${ins.lastRemaining}` : ''}
+                      </Text>
+                      {soldSince != null && (
+                        <Text style={styles.shelfSold}>Vendió desde la última visita: {soldSince} paq</Text>
+                      )}
+                      {ins.ratePerDay != null && (
+                        <Text style={styles.shelfInfo}>Vende ~{ins.ratePerDay.toFixed(1)} paq/día</Text>
+                      )}
+                      {sug != null && (
+                        <Text style={styles.shelfSug}>
+                          Sugerido hoy: {sug} paq{ppb ? ` (≈ ${(sug / ppb).toFixed(1)} cajas)` : ''}
+                        </Text>
+                      )}
+                      {ins.expiryRisk && (
+                        <Text style={styles.shelfRisk}>⚠ Riesgo de vencimiento: no llegaría a venderse antes del {fmtShortDate(ins.lastExpiry)}</Text>
+                      )}
+                    </>
+                  ) : (
+                    <Text style={styles.shelfInfo}>Primera vez: todavía no hay historial.</Text>
+                  )}
+                </View>
+              );
+            })}
+          </>
+        )}
+
         {isDelivered && (
           <>
             {/* Tipos de huevo (multi-selección) */}
@@ -563,6 +674,19 @@ export default function RegisterDeliveryScreen() {
                         <Text style={styles.pkgHint}>
                           {l.cajas} caja(s) × {ppb} + {parseInt(l.sueltos || '0', 10) || 0} sueltos = {pkgs} paquetes
                         </Text>
+                      )}
+                      {isPkg && (
+                        <View style={styles.sueltosRow}>
+                          <Text style={styles.sueltosLbl}>Vencimiento de lo que entregás</Text>
+                          <TextInput
+                            style={styles.venceInput}
+                            value={l.vence}
+                            onChangeText={(txt) => setVence(l.egg_type_id, txt)}
+                            placeholder="DD/MM/AAAA"
+                            placeholderTextColor="#9ca3af"
+                            maxLength={10}
+                          />
+                        </View>
                       )}
                       <View style={styles.priceRow}>
                         <Text style={styles.priceUnit}>
@@ -715,14 +839,22 @@ export default function RegisterDeliveryScreen() {
               </>
             )}
 
+          </>
+        )}
+
+        {canCount && (
+          <>
             {/* Devoluciones de envasado (vencidos / rotos) */}
             <Text style={styles.label}>Devoluciones de envasado</Text>
-            <Text style={styles.subHint}>Si el local devuelve paquetes vencidos o rotos, registralos acá (solo se registran; no afectan el cobro).</Text>
+            <Text style={styles.subHint}>Si el local devuelve paquetes vencidos o rotos, registralos acá (solo se registran; no afectan el cobro). Si un mismo producto viene con fechas distintas, usá "＋ otra fecha".</Text>
             {returns.map((r) => (
               <View key={r.id} style={styles.retCard}>
                 <View style={styles.retTop}>
                   <Text style={styles.retTitle}>Devolución</Text>
-                  <TouchableOpacity onPress={() => removeReturn(r.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                  <View style={styles.retActions}>
+                    <TouchableOpacity onPress={() => duplicateReturn(r.id)} style={styles.retDup}><Text style={styles.retDupText}>＋ otra fecha</Text></TouchableOpacity>
+                    <TouchableOpacity onPress={() => removeReturn(r.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                  </View>
                 </View>
                 <View style={styles.chipRow}>
                   {envasadoTypes.map((et) => (
@@ -865,6 +997,20 @@ const styles = StyleSheet.create({
   retCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#fde68a', padding: 12, gap: 8, marginTop: 8 },
   retTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   retTitle: { fontSize: 13, fontWeight: '800', color: '#92400e' },
+  retActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  retDup: { paddingHorizontal: 10, height: 34, borderRadius: 10, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', alignItems: 'center', justifyContent: 'center' },
+  retDupText: { color: '#92400e', fontSize: 12, fontWeight: '700' },
+  venceInput: { width: 120, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 14, fontWeight: '600', color: '#111827', padding: 0 },
+  shelfCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#c7d2fe', padding: 12, gap: 4, marginTop: 8 },
+  shelfTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  shelfName: { flex: 1, fontSize: 14, fontWeight: '800', color: '#111827' },
+  shelfInputWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  shelfInputLbl: { fontSize: 12, color: '#6b7280', fontWeight: '600' },
+  shelfInput: { width: 72, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 16, fontWeight: '800', color: '#111827', padding: 0 },
+  shelfInfo: { fontSize: 12, color: '#6b7280' },
+  shelfSold: { fontSize: 12, color: '#1d4ed8', fontWeight: '700' },
+  shelfSug: { fontSize: 13, color: '#059669', fontWeight: '800' },
+  shelfRisk: { fontSize: 12, color: '#b91c1c', fontWeight: '700' },
   retRemove: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
   retRemoveText: { color: '#b91c1c', fontSize: 15, fontWeight: '800' },
   retRow: { flexDirection: 'row', gap: 8 },

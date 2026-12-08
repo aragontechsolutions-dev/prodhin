@@ -9,6 +9,12 @@ export interface DeliveryLineInput {
   packages?: number | null;    // paquetes entregados (envasado); null = caja completa / suelto
   unit_price?: number | null;  // por cajón (suelto) o por envase (envasado)
   line_total?: number | null;
+  expiry_date?: string | null; // vencimiento de lo entregado (envasado), YYYY-MM-DD
+}
+
+export interface ShelfCountInput {
+  egg_type_id: string;
+  remaining: number;           // lo que le quedaba al cliente al llegar (paquetes si envasado)
 }
 
 export type DeliveryMode = 'cp' | 'cartones';
@@ -37,6 +43,7 @@ export interface CreateDeliveryInput {
   delivered_at: string; // ISO
   items: DeliveryLineInput[];
   returns?: DeliveryReturnInput[]; // devoluciones de envasado (vencidos/merma)
+  shelf?: ShelfCountInput[];       // existencia en el local al llegar
 }
 
 export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
@@ -50,7 +57,7 @@ export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
  * entrega, de modo que reintentar deja el mismo estado final.
  */
 export async function createDelivery(input: CreateDeliveryInput): Promise<void> {
-  const { items, returns, ...header } = input;
+  const { items, returns, shelf, ...header } = input;
 
   const { error: dErr } = await supabase
     .from('deliveries')
@@ -89,6 +96,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
       packages: it.packages ?? null,
       unit_price: it.unit_price ?? null,
       line_total: it.line_total ?? null,
+      expiry_date: it.expiry_date ?? null,
     }));
 
   if (rows.length > 0) {
@@ -111,5 +119,16 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
   if (retRows.length > 0) {
     const { error: rErr } = await supabase.from('delivery_returns').insert(retRows);
     if (rErr) throw rErr;
+  }
+
+  // Existencia en el local (idempotente: borrar y re-insertar)
+  const { error: scDel } = await supabase.from('delivery_shelf_counts').delete().eq('delivery_id', header.id);
+  if (scDel) throw scDel;
+  const shelfRows = (shelf ?? [])
+    .filter((s) => s.egg_type_id && s.remaining >= 0)
+    .map((s) => ({ delivery_id: header.id, egg_type_id: s.egg_type_id, remaining: s.remaining }));
+  if (shelfRows.length > 0) {
+    const { error: sErr } = await supabase.from('delivery_shelf_counts').insert(shelfRows);
+    if (sErr) throw sErr;
   }
 }

@@ -21,6 +21,12 @@ export function useCreateDelivery() {
       // Refrescar saldos de cajas en locales (afectados por la entrega)
       qc.invalidateQueries({ queryKey: ['box-balances-all'] });
       qc.invalidateQueries({ queryKey: ['box-balance'] });
+      qc.invalidateQueries({ queryKey: ['my-deliveries-range'] });
+      qc.invalidateQueries({ queryKey: ['maple-balances-all'] });
+      qc.invalidateQueries({ queryKey: ['customer-shelf-insight', variables.customer_id] });
+      qc.invalidateQueries({ queryKey: ['customer-price-history', variables.customer_id] });
+      qc.invalidateQueries({ queryKey: ['customer-debt', variables.customer_id] });
+      qc.invalidateQueries({ queryKey: ['debt-balances'] });
     },
   });
 }
