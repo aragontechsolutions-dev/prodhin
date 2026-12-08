@@ -11,6 +11,7 @@ import {
 } from '../../../hooks/useDeliveries';
 import { usePagination, PAGE_SIZE_OPTIONS } from '../../../hooks/usePagination';
 import { useBoxBalances } from '../../../hooks/useBoxBalances';
+import { useMapleBalances } from '../../../hooks/useMapleBalances';
 import { formatCajonesFor, formatMoney } from '../../../lib/pricing';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
@@ -68,6 +69,13 @@ function itemsSummary(row: DeliveryRow): string {
     .join(', ');
 }
 
+function returnsSummary(row: DeliveryRow): string {
+  if (!row.returns || row.returns.length === 0) return '';
+  return row.returns
+    .map((r) => `${r.egg_type_name ?? '¿?'} ${r.qty} paq (${r.reason === 'merma' ? 'merma' : 'venc.'}${r.expiry_date ? ` ${r.expiry_date}` : ''})`)
+    .join(', ');
+}
+
 function paymentBadge(r: DeliveryRow) {
   if (r.status !== 'entregado' || !r.payment_method) return <span className="text-gray-400">—</span>;
   return r.payment_method === 'credito'
@@ -86,6 +94,7 @@ export default function ReportsPage() {
   const { data: users } = useUsers();
   const { data: eggTypes } = useEggTypes();
   const { data: boxBalances } = useBoxBalances();
+  const { data: mapleBalances } = useMapleBalances();
   const { data: customers } = useCustomers();
 
   const customerName = useMemo(() => {
@@ -104,6 +113,13 @@ export default function ReportsPage() {
     for (const v of boxBalances?.values() ?? []) t += Math.max(0, v);
     return t;
   }, [boxBalances]);
+
+  // Total de maples plásticos retornables en los locales
+  const maplesInLocals = useMemo(() => {
+    let t = 0;
+    for (const v of mapleBalances?.values() ?? []) t += Math.max(0, v);
+    return t;
+  }, [mapleBalances]);
 
   // Ranking de clientes con más cajas plásticas sin devolver
   const topBoxCustomers = useMemo(() => {
@@ -151,6 +167,7 @@ export default function ReportsPage() {
     const facturado = entregadas.reduce((s, r) => s + (r.total_amount ?? 0), 0);
     const efectivo = entregadas.filter((r) => r.payment_method === 'efectivo').reduce((s, r) => s + (r.total_amount ?? 0), 0);
     const credito = entregadas.filter((r) => r.payment_method === 'credito').reduce((s, r) => s + (r.total_amount ?? 0), 0);
+    const devoluciones = rows.reduce((s, r) => s + r.returns.reduce((a, x) => a + x.qty, 0), 0);
     return {
       totalVisitas: rows.length,
       entregadas: entregadas.length,
@@ -161,6 +178,7 @@ export default function ReportsPage() {
       facturado,
       efectivo,
       credito,
+      devoluciones,
     };
   }, [rows]);
 
@@ -236,7 +254,7 @@ export default function ReportsPage() {
   const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(rows, 20);
 
   function exportCsv() {
-    const header = ['Fecha', 'Cliente', 'Chofer', 'Estado', 'Detalle', 'Cajones', 'Pago', 'Total (UYU)', 'Cajas recogidas', 'Cajas devueltas', 'Notas'];
+    const header = ['Fecha', 'Cliente', 'Chofer', 'Estado', 'Detalle', 'Cajones', 'Pago', 'Total (UYU)', 'Cajas recogidas', 'Cajas devueltas', 'Maples recogidos', 'Devoluciones', 'Notas'];
     const lines = rows.map((r) => [
       fmtDateTime(r.delivered_at),
       r.customer_name,
@@ -248,6 +266,8 @@ export default function ReportsPage() {
       r.status === 'entregado' && r.total_amount > 0 ? String(Math.round(r.total_amount)) : '',
       String(r.cajas_recogidas ?? 0),
       String(r.cajas_devueltas ?? 0),
+      String(r.maples_recogidas ?? 0),
+      returnsSummary(r).replace(/"/g, "'"),
       (r.notes ?? '').replace(/"/g, "'").replace(/\n/g, ' '),
     ]);
     // Anti CSV-injection: una celda que empieza con = + - @ (o tab/CR) podría
@@ -363,6 +383,14 @@ export default function ReportsPage() {
             <StatCard label="Vendido a crédito" value={formatMoney(metrics.credito)} sub="genera deuda"
               colorBg="bg-amber-50 dark:bg-amber-900/30" colorText="text-amber-600 dark:text-amber-400"
               icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" /></svg>}
+            />
+            <StatCard label="Maples plásticos en locales" value={maplesInLocals} sub="prestados, sin recoger"
+              colorBg="bg-indigo-50 dark:bg-indigo-900/30" colorText="text-indigo-600 dark:text-indigo-400"
+              icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" /></svg>}
+            />
+            <StatCard label="Devoluciones (paq)" value={metrics.devoluciones} sub="vencidos / merma"
+              colorBg="bg-rose-50 dark:bg-rose-900/30" colorText="text-rose-600 dark:text-rose-400"
+              icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7h13a4 4 0 010 8H9m0 0l3 3m-3-3l3-3" /></svg>}
             />
           </div>
 
@@ -555,7 +583,10 @@ export default function ReportsPage() {
                               {DELIVERY_STATUS_LABEL[r.status]}
                             </span>
                           </td>
-                          <td className="px-5 py-3 text-gray-600 dark:text-gray-300">{itemsSummary(r)}</td>
+                          <td className="px-5 py-3 text-gray-600 dark:text-gray-300">
+                            {itemsSummary(r)}
+                            {returnsSummary(r) && <span className="block text-xs text-rose-600 dark:text-rose-400 mt-0.5">↩ Devol: {returnsSummary(r)}</span>}
+                          </td>
                           <td className="px-5 py-3 text-right font-semibold text-gray-900 dark:text-gray-100">
                             {r.status === 'entregado' ? formatCajones(r.total_cajas_plasticas) : '—'}
                           </td>

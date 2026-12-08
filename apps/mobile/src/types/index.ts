@@ -34,6 +34,7 @@ export interface EggType {
   packages_per_box: number | null;
   min_price: number | null;
   maples_per_box: number | null;
+  uses_plastic_maples: boolean;
 }
 
 export type DeliveryStatus =

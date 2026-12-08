@@ -77,4 +77,5 @@ export const TABLE_LABELS: Record<string, string> = {
   customer_payments: 'Cobros de deuda',
   stock_discrepancies: 'Descuadres de stock',
   stock_discrepancy_items: 'Descuadres (detalle)',
+  delivery_returns: 'Devoluciones de envasado',
 };

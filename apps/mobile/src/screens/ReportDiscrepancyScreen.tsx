@@ -35,9 +35,15 @@ export default function ReportDiscrepancyScreen() {
   const [reals, setReals] = useState<Record<string, string>>({});
   const [extractoType, setExtractoType] = useState<string | null>(null);
 
+  const typeInfo = useMemo(() => {
+    const m = new Map<string, { isPackaged: boolean; ppb: number }>();
+    (eggTypes ?? []).forEach((t) => m.set(t.id, { isPackaged: t.is_packaged, ppb: t.packages_per_box ?? 0 }));
+    return m;
+  }, [eggTypes]);
+
   const stock = useMemo(
-    () => computeStock(truckCounts ?? [], truckLoads ?? [], myDeliveries ?? []),
-    [truckCounts, truckLoads, myDeliveries],
+    () => computeStock(truckCounts ?? [], truckLoads ?? [], myDeliveries ?? [], typeInfo),
+    [truckCounts, truckLoads, myDeliveries, typeInfo],
   );
 
   // Tipos a mostrar: los que tienen stock o movimiento (para no listar vacíos).
@@ -47,7 +53,7 @@ export default function ReportDiscrepancyScreen() {
     for (const [k, v] of stock) if (v > 0) withMovement.add(k);
     return (eggTypes ?? [])
       .filter((t) => withMovement.has(t.id) || (stock.get(t.id) ?? 0) > 0)
-      .map((t) => ({ id: t.id, name: t.name, sistema: stock.get(t.id) ?? 0 }));
+      .map((t) => ({ id: t.id, name: t.name, sistema: stock.get(t.id) ?? 0, unit: t.is_packaged ? 'paq' : 'cp' }));
   }, [eggTypes, stock, truckLoads]);
 
   function setReal(id: string, v: string) {
@@ -88,7 +94,7 @@ export default function ReportDiscrepancyScreen() {
   }
 
   const extracto = extractoType
-    ? extractoFor(extractoType, truckCounts ?? [], truckLoads ?? [], myDeliveries ?? [])
+    ? extractoFor(extractoType, truckCounts ?? [], truckLoads ?? [], myDeliveries ?? [], typeInfo)
     : null;
   const extractoName = (eggTypes ?? []).find((t) => t.id === extractoType)?.name ?? '';
 
@@ -122,7 +128,7 @@ export default function ReportDiscrepancyScreen() {
               <View key={r.id} style={[styles.row, diff != null && diff !== 0 && styles.rowBad]}>
                 <View style={styles.rowTop}>
                   <Text style={styles.rowName} numberOfLines={1}>{r.name}</Text>
-                  <Text style={styles.rowSys}>sistema: {r.sistema} cp</Text>
+                  <Text style={styles.rowSys}>sistema: {r.sistema} {r.unit}</Text>
                 </View>
                 <View style={styles.rowBottom}>
                   <View style={styles.realWrap}>
@@ -140,7 +146,7 @@ export default function ReportDiscrepancyScreen() {
                   </View>
                   {diff != null && (
                     <Text style={[styles.diff, diff === 0 ? styles.diffOk : styles.diffBad]}>
-                      {diff === 0 ? '✓ cuadra' : `${diff > 0 ? '+' : ''}${diff} cp`}
+                      {diff === 0 ? '✓ cuadra' : `${diff > 0 ? '+' : ''}${diff} ${r.unit}`}
                     </Text>
                   )}
                   <TouchableOpacity onPress={() => setExtractoType(r.id)} style={styles.movBtn} activeOpacity={0.7}>
@@ -184,7 +190,7 @@ export default function ReportDiscrepancyScreen() {
                 ))}
                 <View style={styles.mvTotal}>
                   <Text style={styles.mvTotalLbl}>Sistema</Text>
-                  <Text style={styles.mvTotalVal}>{extracto.system} cp</Text>
+                  <Text style={styles.mvTotalVal}>{extracto.system} {extractoType && typeInfo.get(extractoType)?.isPackaged ? 'paq' : 'cp'}</Text>
                 </View>
               </ScrollView>
             )}

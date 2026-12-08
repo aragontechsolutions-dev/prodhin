@@ -22,13 +22,14 @@ import { useCreateDelivery } from '../hooks/useCreateDelivery';
 import { useCustomerPreferences, useAddPreference } from '../hooks/useCustomerPreferences';
 import { useMyDeliveries } from '../hooks/useMyDeliveries';
 import { useBoxBalances } from '../hooks/useBoxBalances';
+import { useMapleBalances } from '../hooks/useMapleBalances';
 import { useCustomerDebt } from '../hooks/useDebts';
 import { useCustomerPriceHistory } from '../hooks/useCustomerPriceHistory';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
 import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
 import { computeStock } from '../lib/truck';
-import type { DeliveryMode, PaymentMethod } from '../lib/deliveries';
+import type { DeliveryMode, PaymentMethod, ReturnReason } from '../lib/deliveries';
 import { formatCajonesFor, formatMoney, priceUnitLabel, packagesTotal, lineTotalUnified } from '../lib/pricing';
 import { notifyNow } from '../lib/notifications';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -70,6 +71,8 @@ export default function RegisterDeliveryScreen() {
   const { data: loadConfirmations } = useTruckLoadConfirmations(profile?.id);
   const { data: boxBalances } = useBoxBalances();
   const boxBalance = boxBalances?.[c.id] ?? 0;
+  const { data: mapleBalances } = useMapleBalances();
+  const mapleBalance = mapleBalances?.[c.id] ?? 0;
   const { data: debt } = useCustomerDebt(c.id);
   const { data: priceHints } = useCustomerPriceHistory(c.id);
   const createDelivery = useCreateDelivery();
@@ -82,7 +85,10 @@ export default function RegisterDeliveryScreen() {
   const [mode, setMode] = useState<DeliveryMode>('cp');
   const [cajasRecogidas, setCajasRecogidas] = useState(0);
   const [cajasDevueltas, setCajasDevueltas] = useState(0);
+  const [maplesRecogidas, setMaplesRecogidas] = useState(0);
   const [notes, setNotes] = useState('');
+  // Devoluciones de envasado (vencidos/merma) registradas en la entrega
+  const [returns, setReturns] = useState<{ id: string; egg_type_id: string; qty: string; expiry: string; reason: ReturnReason }[]>([]);
   // Tipo de huevo cuyo historial de precios se está viendo (modal)
   const [priceInfoFor, setPriceInfoFor] = useState<string | null>(null);
 
@@ -181,6 +187,32 @@ export default function RegisterDeliveryScreen() {
     setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, precio: clean } : l)));
   }
 
+  // ¿Alguna línea entregada es de una categoría con maples plásticos?
+  const hasPlasticMaple = useMemo(
+    () => lines.some((l) => typeById(l.egg_type_id)?.uses_plastic_maples),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lines, eggTypes],
+  );
+  const envasadoTypes = (eggTypes ?? []).filter((t) => t.is_packaged);
+
+  function addReturn() {
+    const first = envasadoTypes[0]?.id ?? '';
+    setReturns((p) => [...p, { id: uuidv4(), egg_type_id: first, qty: '', expiry: '', reason: 'vencimiento' }]);
+  }
+  function setReturn(id: string, patch: Partial<{ egg_type_id: string; qty: string; expiry: string; reason: ReturnReason }>) {
+    setReturns((p) => p.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }
+  function removeReturn(id: string) {
+    setReturns((p) => p.filter((r) => r.id !== id));
+  }
+  // "DD/MM/AAAA" → "YYYY-MM-DD" (o null si no es válida)
+  function toIsoDate(s: string): string | null {
+    const m = s.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return null;
+    const d = m[1].padStart(2, '0'), mo = m[2].padStart(2, '0');
+    return `${m[3]}-${mo}-${d}`;
+  }
+
   async function onSave() {
     try {
       if (!profile) {
@@ -271,6 +303,8 @@ export default function RegisterDeliveryScreen() {
       }
       const enLocal = Math.max(0, boxBalance);
       if (cajasRecogidas > enLocal) warnings.push(`En el local hay ${enLocal} caja(s); querés recoger ${cajasRecogidas}.`);
+      const maplesEnLocal = Math.max(0, mapleBalance);
+      if (maplesRecogidas > maplesEnLocal) warnings.push(`En el local hay ${maplesEnLocal} maple(s) plástico(s); querés recoger ${maplesRecogidas}.`);
       if (warnings.length > 0) {
         Alert.alert('No se puede registrar', warnings.join('\n'));
         return;
@@ -310,11 +344,22 @@ export default function RegisterDeliveryScreen() {
         mode,
         cajas_recogidas: isDelivered ? cajasRecogidas : 0,
         cajas_devueltas: isDelivered && mode === 'cp' ? Math.min(cajasDevueltas, totalCajas) : 0,
+        maples_recogidas: isDelivered ? maplesRecogidas : 0,
         payment_method: paymentMethod,
         total_amount: totalAmount,
         notes: notes.trim() || null,
         delivered_at: new Date().toISOString(),
         items,
+        returns: isDelivered
+          ? returns
+              .filter((r) => r.egg_type_id && (parseInt(r.qty, 10) || 0) > 0)
+              .map((r) => ({
+                egg_type_id: r.egg_type_id,
+                qty: parseInt(r.qty, 10) || 0,
+                expiry_date: toIsoDate(r.expiry),
+                reason: r.reason,
+              }))
+          : [],
       },
       {
         // Con conexión: éxito/fallo reales. Offline queda en cola (no dispara).
@@ -645,6 +690,63 @@ export default function RegisterDeliveryScreen() {
               </TouchableOpacity>
             </View>
             <Text style={styles.subHint}>Cajas vacías que retirás del local en esta visita (puede ser más o menos que las que dejás).</Text>
+
+            {/* Maples plásticos recogidos (solo si corresponde) */}
+            {(hasPlasticMaple || mapleBalance > 0) && (
+              <>
+                <Text style={styles.label}>Maples plásticos recogidos</Text>
+                <Text style={styles.subHint}>En el local hay {Math.max(0, mapleBalance)} maple(s) plástico(s).</Text>
+                <View style={styles.stepper}>
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setMaplesRecogidas((n) => Math.max(0, n - 1))} activeOpacity={0.7}>
+                    <Text style={styles.stepBtnText}>−</Text>
+                  </TouchableOpacity>
+                  <TextInput
+                    style={styles.stepInput}
+                    value={String(maplesRecogidas)}
+                    onChangeText={(txt) => setMaplesRecogidas(Math.min(99999, parseInt(txt.replace(/[^0-9]/g, ''), 10) || 0))}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    selectTextOnFocus
+                  />
+                  <TouchableOpacity style={styles.stepBtn} onPress={() => setMaplesRecogidas((n) => Math.min(99999, n + 1))} activeOpacity={0.7}>
+                    <Text style={styles.stepBtnText}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
+            {/* Devoluciones de envasado (vencidos / rotos) */}
+            <Text style={styles.label}>Devoluciones de envasado</Text>
+            <Text style={styles.subHint}>Si el local devuelve paquetes vencidos o rotos, registralos acá (solo se registran; no afectan el cobro).</Text>
+            {returns.map((r) => (
+              <View key={r.id} style={styles.retCard}>
+                <View style={styles.retTop}>
+                  <Text style={styles.retTitle}>Devolución</Text>
+                  <TouchableOpacity onPress={() => removeReturn(r.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                </View>
+                <View style={styles.chipRow}>
+                  {envasadoTypes.map((et) => (
+                    <TouchableOpacity key={et.id} style={[styles.chip, r.egg_type_id === et.id && styles.chipActive]} onPress={() => setReturn(r.id, { egg_type_id: et.id })} activeOpacity={0.8}>
+                      <Text style={[styles.chipText, r.egg_type_id === et.id && styles.chipTextActive]}>{et.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <View style={styles.retRow}>
+                  <TextInput style={styles.retQty} value={r.qty} onChangeText={(t) => setReturn(r.id, { qty: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="paquetes" placeholderTextColor="#9ca3af" />
+                  <TextInput style={styles.retExp} value={r.expiry} onChangeText={(t) => setReturn(r.id, { expiry: t.replace(/[^0-9/]/g, '') })} placeholder="Venc. DD/MM/AAAA" placeholderTextColor="#9ca3af" maxLength={10} />
+                </View>
+                <View style={styles.chipRow}>
+                  {(['vencimiento', 'merma'] as ReturnReason[]).map((rs) => (
+                    <TouchableOpacity key={rs} style={[styles.chip, r.reason === rs && styles.chipActive]} onPress={() => setReturn(r.id, { reason: rs })} activeOpacity={0.8}>
+                      <Text style={[styles.chipText, r.reason === rs && styles.chipTextActive]}>{rs === 'vencimiento' ? 'Vencimiento' : 'Merma / roto'}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ))}
+            <TouchableOpacity style={styles.addRet} onPress={addReturn} activeOpacity={0.8}>
+              <Text style={styles.addRetText}>＋ Agregar devolución</Text>
+            </TouchableOpacity>
           </>
         )}
 
@@ -760,6 +862,16 @@ const styles = StyleSheet.create({
   sueltosLbl: { flex: 1, fontSize: 12, color: '#6b7280', fontWeight: '600' },
   sueltosInput: { width: 70, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 15, fontWeight: '700', color: '#111827', padding: 0 },
   pkgHint: { fontSize: 11, color: '#9ca3af', paddingHorizontal: 12, paddingTop: 4 },
+  retCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#fde68a', padding: 12, gap: 8, marginTop: 8 },
+  retTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  retTitle: { fontSize: 13, fontWeight: '800', color: '#92400e' },
+  retRemove: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
+  retRemoveText: { color: '#b91c1c', fontSize: 15, fontWeight: '800' },
+  retRow: { flexDirection: 'row', gap: 8 },
+  retQty: { width: 110, borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, backgroundColor: '#f9fafb', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, fontWeight: '700', color: '#111827' },
+  retExp: { flex: 1, borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, backgroundColor: '#f9fafb', paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: '#111827' },
+  addRet: { borderWidth: 1, borderStyle: 'dashed', borderColor: '#fcd34d', borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginTop: 8 },
+  addRetText: { color: '#92400e', fontSize: 14, fontWeight: '700' },
   priceHistBtn: { paddingHorizontal: 12, paddingBottom: 10, marginTop: -2 },
   priceHistTxt: { fontSize: 12, color: '#1d4ed8', fontWeight: '700' },
   pModalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 24 },

@@ -446,6 +446,8 @@ export default function ManualPage() {
           </div>
           <P>El sobrante pasa solo de un día a otro. Este stock además <strong>apalanca la "Carga del día"</strong> del chofer: la app sugiere cargar solo lo que falta (demanda estimada − lo que ya hay en el camión).</P>
           <P><strong>Envasados por paquete:</strong> como a los supermercados se les puede vender menos de una caja (ej. 10 de 12 paquetes), el stock de las categorías <strong>envasadas</strong> se cuenta en <strong>paquetes</strong> (1 caja = paquetes por caja). En esta pantalla verás los envasados en "paq" con su equivalente en cajas; los sueltos siguen en cajas plásticas (cp). Las cargas y recuentos se siguen registrando en cajas enteras.</P>
+          <P><strong>Maples plásticos retornables:</strong> las categorías sueltas marcadas con "usa maples plásticos" (en Categorías) llevan un balance aparte por cliente: maples entregados (cajas × maples por caja) − maples recogidos. El chofer registra los maples recogidos en cada visita. El total en los locales se ve en Reportes.</P>
+          <P><strong>Devoluciones de envasado:</strong> cuando el local devuelve paquetes vencidos o rotos, el chofer los registra en la entrega (categoría, cantidad, fecha de vencimiento y motivo: vencimiento o merma). Quedan en Reportes (columna de devoluciones y en el CSV) y en Auditoría; no afectan el cobro ni el stock vendible.</P>
           <SubTitle>Cargas y recuentos (solo admin)</SubTitle>
           <P>Las <strong>cargas</strong> (lo que sube al camión) y los <strong>recuentos</strong> (contar físicamente y fijar el valor real) los registra únicamente el administrador desde acá. El chofer solo <strong>ve</strong> su stock en la app.</P>
           <Steps items={[

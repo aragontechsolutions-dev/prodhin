@@ -98,6 +98,8 @@ const SECTIONS: Item[] = [
       'Elegí el modo: "deja cajas plásticas" o "en cartones (sin dejar cajas)".',
       'Si dejás cajas pero algunas se vacían y te las devuelven en el acto, poné cuántas en "Cajas vacías devueltas en el acto" (así el saldo del local queda exacto).',
       'Poné cuántas cajas vacías recogés en la visita (de visitas anteriores).',
+      'Maples plásticos: si la categoría se vende en maples plásticos retornables, podés registrar cuántos "maples plásticos recogidos" retirás (se descuentan del saldo del local).',
+      'Devoluciones de envasado: si el local devuelve paquetes vencidos o rotos, agregalos en "Devoluciones de envasado" (categoría, cantidad, fecha de vencimiento y motivo: vencimiento o merma). Solo se registran; no cambian el cobro ni el stock vendible.',
       'Al guardar volvés directo al MAPA y aparece un aviso arriba: "Entrega realizada con éxito" (o el error si algo falló). El cliente queda marcado como visitado.',
     ],
     tip: 'Sin señal se guarda igual y se envía sola al reconectar. En el detalle del cliente ves su N° de cliente (el que asigna la administración), sus datos y cuántas cajas plásticas quedan en su local.',

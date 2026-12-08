@@ -11,6 +11,7 @@ export interface TruckCountRow {
   id: string;
   egg_type_id: string;
   cajas_plasticas: number;
+  packages?: number | null;   // recuento en paquetes (envasado)
   counted_at: string;
 }
 
@@ -67,10 +68,16 @@ export async function registerCounts(input: RegisterCountsInput): Promise<void> 
 //  envasado → paquetes (1 caja = ppb paquetes);  suelto → cajas plásticas.
 export type TypeStockInfo = Map<string, { isPackaged: boolean; ppb: number }>;
 
-// Unidad base de la cantidad de una CARGA/RECUENTO (guardados en cajas) de un tipo.
+// Unidad base de la cantidad de una CARGA (guardada en cajas) de un tipo.
 function baseFromCp(typeId: string, cp: number, info?: TypeStockInfo): number {
   const t = info?.get(typeId);
   return t?.isPackaged ? cp * (t.ppb || 1) : cp;
+}
+// Unidad base de un RECUENTO: envasado usa packages si está, si no cajas×ppb.
+function baseFromCount(c: TruckCountRow, info?: TypeStockInfo): number {
+  const t = info?.get(c.egg_type_id);
+  if (t?.isPackaged) return c.packages != null ? c.packages : c.cajas_plasticas * (t.ppb || 1);
+  return c.cajas_plasticas;
 }
 // Unidad base de una LÍNEA de entrega (envasado: paquetes; suelto: cajas).
 function baseFromItem(it: DeliveryItemRow, info?: TypeStockInfo): number {
@@ -95,7 +102,7 @@ export function computeStock(
   for (const c of counts) {
     const at = new Date(c.counted_at).getTime();
     const cur = lastCount.get(c.egg_type_id);
-    if (!cur || at > cur.at) lastCount.set(c.egg_type_id, { base: baseFromCp(c.egg_type_id, c.cajas_plasticas, info), at });
+    if (!cur || at > cur.at) lastCount.set(c.egg_type_id, { base: baseFromCount(c, info), at });
   }
 
   const stock = new Map<string, number>();
@@ -147,7 +154,7 @@ export function extractoFor(
   for (const c of counts) {
     if (c.egg_type_id !== typeId) continue;
     const at = new Date(c.counted_at).getTime();
-    if (!hasBase || at > baseAt) { baseVal = baseFromCp(typeId, c.cajas_plasticas, info); baseAt = at; baseIso = c.counted_at; hasBase = true; }
+    if (!hasBase || at > baseAt) { baseVal = baseFromCount(c, info); baseAt = at; baseIso = c.counted_at; hasBase = true; }
   }
 
   const movements: Movement[] = [];

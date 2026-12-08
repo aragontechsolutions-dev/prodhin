@@ -12,6 +12,14 @@ export interface DeliveryLineInput {
 }
 
 export type DeliveryMode = 'cp' | 'cartones';
+export type ReturnReason = 'vencimiento' | 'merma';
+
+export interface DeliveryReturnInput {
+  egg_type_id: string;
+  qty: number;                 // paquetes devueltos
+  expiry_date?: string | null; // YYYY-MM-DD
+  reason: ReturnReason;
+}
 
 export interface CreateDeliveryInput {
   // id generado en el cliente => reintentos offline idempotentes
@@ -22,11 +30,13 @@ export interface CreateDeliveryInput {
   mode: DeliveryMode;          // 'cp' deja cajas plásticas, 'cartones' no
   cajas_recogidas: number;     // cajas plásticas vacías recogidas (de visitas anteriores)
   cajas_devueltas?: number;    // cajas que se vacían y devuelven en el acto (de esta entrega)
+  maples_recogidas?: number;   // maples plásticos recogidos en la visita
   payment_method?: PaymentMethod | null;
   total_amount?: number;
   notes?: string | null;
   delivered_at: string; // ISO
   items: DeliveryLineInput[];
+  returns?: DeliveryReturnInput[]; // devoluciones de envasado (vencidos/merma)
 }
 
 export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
@@ -40,7 +50,7 @@ export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
  * entrega, de modo que reintentar deja el mismo estado final.
  */
 export async function createDelivery(input: CreateDeliveryInput): Promise<void> {
-  const { items, ...header } = input;
+  const { items, returns, ...header } = input;
 
   const { error: dErr } = await supabase
     .from('deliveries')
@@ -53,6 +63,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
         mode: header.mode,
         cajas_recogidas: header.cajas_recogidas,
         cajas_devueltas: header.cajas_devueltas ?? 0,
+        maples_recogidas: header.maples_recogidas ?? 0,
         payment_method: header.payment_method ?? null,
         total_amount: header.total_amount ?? 0,
         notes: header.notes ?? null,
@@ -83,5 +94,22 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
   if (rows.length > 0) {
     const { error: iErr } = await supabase.from('delivery_items').insert(rows);
     if (iErr) throw iErr;
+  }
+
+  // Devoluciones de envasado (idempotente: borrar y re-insertar)
+  const { error: drDel } = await supabase.from('delivery_returns').delete().eq('delivery_id', header.id);
+  if (drDel) throw drDel;
+  const retRows = (returns ?? [])
+    .filter((r) => r.egg_type_id && r.qty > 0)
+    .map((r) => ({
+      delivery_id: header.id,
+      egg_type_id: r.egg_type_id,
+      qty: r.qty,
+      expiry_date: r.expiry_date ?? null,
+      reason: r.reason,
+    }));
+  if (retRows.length > 0) {
+    const { error: rErr } = await supabase.from('delivery_returns').insert(retRows);
+    if (rErr) throw rErr;
   }
 }

@@ -45,7 +45,7 @@ export function useTruckCounts(driverId: string | undefined) {
       const since = new Date(Date.now() - SINCE_DAYS * 24 * 60 * 60 * 1000).toISOString();
       const { data, error } = await supabase
         .from('truck_counts')
-        .select('id, egg_type_id, cajas_plasticas, counted_at')
+        .select('id, egg_type_id, cajas_plasticas, packages, counted_at')
         .eq('driver_id', driverId!)
         .gte('counted_at', since)
         .order('counted_at', { ascending: false });

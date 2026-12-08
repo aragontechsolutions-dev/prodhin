@@ -8,6 +8,8 @@ export interface DiscItem {
   egg_type_name: string | null;
   system_qty: number;
   counted_qty: number;
+  is_packaged: boolean;
+  packages_per_box: number | null;
 }
 
 export interface Discrepancy {
@@ -29,7 +31,7 @@ export function useStockDiscrepancies(status?: DiscStatus) {
     queryFn: async (): Promise<Discrepancy[]> => {
       const base = supabase
         .from('stock_discrepancies')
-        .select('id, driver_id, note, status, resolution_reason, resolution_note, resolved_at, created_at, driver:driver_id(full_name), items:stock_discrepancy_items(egg_type_id, system_qty, counted_qty, egg_types(name))');
+        .select('id, driver_id, note, status, resolution_reason, resolution_note, resolved_at, created_at, driver:driver_id(full_name), items:stock_discrepancy_items(egg_type_id, system_qty, counted_qty, egg_types(name, is_packaged, packages_per_box))');
       const q = status ? base.eq('status', status) : base;
       const { data, error } = await q.order('created_at', { ascending: false });
       if (error) throw error;
@@ -37,7 +39,7 @@ export function useStockDiscrepancies(status?: DiscStatus) {
         id: string; driver_id: string; note: string | null; status: DiscStatus;
         resolution_reason: string | null; resolution_note: string | null; resolved_at: string | null; created_at: string;
         driver: { full_name: string | null } | null;
-        items: { egg_type_id: string; system_qty: number; counted_qty: number; egg_types: { name: string } | null }[];
+        items: { egg_type_id: string; system_qty: number; counted_qty: number; egg_types: { name: string; is_packaged: boolean; packages_per_box: number | null } | null }[];
       }>).map((d) => ({
         id: d.id,
         driver_id: d.driver_id,
@@ -53,6 +55,8 @@ export function useStockDiscrepancies(status?: DiscStatus) {
           egg_type_name: it.egg_types?.name ?? null,
           system_qty: it.system_qty,
           counted_qty: it.counted_qty,
+          is_packaged: it.egg_types?.is_packaged ?? false,
+          packages_per_box: it.egg_types?.packages_per_box ?? null,
         })),
       }));
     },
@@ -66,7 +70,7 @@ export interface ResolveInput {
   note?: string | null;
   resolved_by: string;
   apply: boolean;                 // true = ajustar stock a lo contado (recuento)
-  items: { egg_type_id: string; counted_qty: number }[];
+  items: { egg_type_id: string; counted_qty: number; is_packaged: boolean; packages_per_box: number | null }[];
 }
 
 export function useResolveDiscrepancy() {
@@ -76,13 +80,28 @@ export function useResolveDiscrepancy() {
       // Ajuste: fijar el stock del chofer a lo contado (nuevo recuento base).
       if (i.apply && i.items.length > 0) {
         const now = new Date().toISOString();
-        const rows = i.items.map((it) => ({
-          id: crypto.randomUUID(),
-          driver_id: i.driver_id,
-          egg_type_id: it.egg_type_id,
-          cajas_plasticas: Math.max(0, it.counted_qty),
-          counted_at: now,
-        }));
+        const rows = i.items.map((it) => {
+          const ppb = it.packages_per_box ?? 0;
+          // Envasado: lo contado está en paquetes → guardar packages y cajas aprox.
+          if (it.is_packaged) {
+            return {
+              id: crypto.randomUUID(),
+              driver_id: i.driver_id,
+              egg_type_id: it.egg_type_id,
+              cajas_plasticas: ppb ? Math.floor(Math.max(0, it.counted_qty) / ppb) : 0,
+              packages: Math.max(0, it.counted_qty),
+              counted_at: now,
+            };
+          }
+          return {
+            id: crypto.randomUUID(),
+            driver_id: i.driver_id,
+            egg_type_id: it.egg_type_id,
+            cajas_plasticas: Math.max(0, it.counted_qty),
+            packages: null,
+            counted_at: now,
+          };
+        });
         const { error: cErr } = await supabase.from('truck_counts').insert(rows);
         if (cErr) throw cErr;
       }

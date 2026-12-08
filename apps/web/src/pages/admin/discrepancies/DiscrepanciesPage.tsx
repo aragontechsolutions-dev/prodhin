@@ -88,7 +88,7 @@ export default function DiscrepanciesPage() {
                       <span className="text-gray-500 dark:text-gray-400">
                         sistema {it.system_qty} · real {it.counted_qty} ·{' '}
                         <strong className={diff === 0 ? 'text-gray-500' : diff > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}>
-                          {diff > 0 ? '+' : ''}{diff} cp
+                          {diff > 0 ? '+' : ''}{diff} {it.is_packaged ? 'paq' : 'cp'}
                         </strong>
                       </span>
                     </div>
@@ -125,7 +125,7 @@ export default function DiscrepanciesPage() {
             {
               id: resolving.id, driver_id: resolving.driver_id, reason, note,
               resolved_by: profile?.id ?? '', apply,
-              items: resolving.items.map((it) => ({ egg_type_id: it.egg_type_id, counted_qty: it.counted_qty })),
+              items: resolving.items.map((it) => ({ egg_type_id: it.egg_type_id, counted_qty: it.counted_qty, is_packaged: it.is_packaged, packages_per_box: it.packages_per_box })),
             },
             { onSuccess: () => { toast.success(apply ? 'Resuelto y stock ajustado' : 'Resuelto'); setResolving(null); }, onError: () => toast.error('No se pudo resolver') },
           );

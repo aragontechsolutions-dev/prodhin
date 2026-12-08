@@ -36,12 +36,12 @@ export default function EggTypesPage() {
   const [editing, setEditing] = useState<EggType | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<EggType | null>(null);
 
-  const [form, setForm] = useState({ name: '', color: '' as '' | 'rojo' | 'blanco', sort_order: 0, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '' });
+  const [form, setForm] = useState({ name: '', color: '' as '' | 'rojo' | 'blanco', sort_order: 0, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '', uses_plastic_maples: false });
 
   function openCreate() {
     const nextOrder = (eggTypes ?? []).reduce((max, t) => Math.max(max, t.sort_order), 0) + 10;
     setEditing(null);
-    setForm({ name: '', color: '', sort_order: nextOrder, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '6' });
+    setForm({ name: '', color: '', sort_order: nextOrder, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '6', uses_plastic_maples: false });
     setFormOpen(true);
   }
 
@@ -54,6 +54,7 @@ export default function EggTypesPage() {
       packages_per_box: t.packages_per_box != null ? String(t.packages_per_box) : '',
       min_price: t.min_price != null ? String(t.min_price) : '',
       maples_per_box: t.maples_per_box != null ? String(t.maples_per_box) : '',
+      uses_plastic_maples: t.uses_plastic_maples,
     });
     setFormOpen(true);
   }
@@ -79,6 +80,8 @@ export default function EggTypesPage() {
       packages_per_box: form.is_packaged && Number.isFinite(ppb) && ppb > 0 ? ppb : null,
       // Solo los sueltos guardan maples por caja plástica
       maples_per_box: !form.is_packaged && Number.isFinite(mpb) && mpb > 0 ? mpb : null,
+      // Solo los sueltos pueden usar maples plásticos retornables
+      uses_plastic_maples: !form.is_packaged && form.uses_plastic_maples,
       // Precio mínimo (opcional): por cajón en sueltos, por envase en envasados
       min_price: Number.isFinite(mp) && mp > 0 ? mp : null,
     };
@@ -179,6 +182,7 @@ export default function EggTypesPage() {
                           <span className="text-gray-500 dark:text-gray-400">Suelto</span>
                           <p className="text-gray-400 dark:text-gray-500 mt-0.5">
                             {t.maples_per_box ?? 6} maples/caja · {t.min_price != null ? `mín. $${t.min_price}/cajón` : 'sin precio mín.'}
+                            {t.uses_plastic_maples ? ' · maples plásticos' : ''}
                           </p>
                         </div>
                       )}
@@ -301,6 +305,15 @@ export default function EggTypesPage() {
               <p className="text-xs text-gray-400 dark:text-gray-500">
                 1 cajón = 2 cajas plásticas. Con 6 maples/caja hay 180 huevos por caja plástica (Jumbo 5 = 150).
               </p>
+              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={form.uses_plastic_maples}
+                  onChange={(e) => setForm((f) => ({ ...f, uses_plastic_maples: e.target.checked }))}
+                  className="w-4 h-4 rounded border-gray-300"
+                />
+                Se vende en maples plásticos retornables (lleva balance aparte)
+              </label>
             </div>
           )}
           <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">

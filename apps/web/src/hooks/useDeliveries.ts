@@ -40,11 +40,13 @@ export interface DeliveryRow {
   mode: 'cp' | 'cartones';
   cajas_recogidas: number;
   cajas_devueltas: number;
+  maples_recogidas: number;
   payment_method: PaymentMethod | null;
   total_amount: number;
   notes: string | null;
   delivered_at: string;
   items: DeliveryItemRow[];
+  returns: { egg_type_name: string | null; qty: number; expiry_date: string | null; reason: string }[];
   total_cajas_plasticas: number;
 }
 
@@ -66,10 +68,12 @@ interface RawDelivery {
   mode: 'cp' | 'cartones';
   cajas_recogidas: number;
   cajas_devueltas: number;
+  maples_recogidas: number | null;
   payment_method: PaymentMethod | null;
   total_amount: number | null;
   notes: string | null;
   delivered_at: string;
+  delivery_returns: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -112,10 +116,11 @@ export function useDeliveries(filters: DeliveryFilters) {
       let query = supabase
         .from('deliveries')
         .select(`
-          id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, payment_method, total_amount, notes, delivered_at,
+          id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, maples_recogidas, payment_method, total_amount, notes, delivered_at,
           customers!customer_id(customer_type, first_name, last_name, business_name),
           profiles!driver_id(full_name),
-          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, egg_types(name, color, is_packaged, packages_per_box))
+          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, egg_types(name, color, is_packaged, packages_per_box)),
+          delivery_returns(qty, expiry_date, reason, egg_types(name))
         `)
         .gte('delivered_at', fromTs)
         .lte('delivered_at', toTs)
@@ -150,11 +155,15 @@ export function useDeliveries(filters: DeliveryFilters) {
           mode: d.mode ?? 'cp',
           cajas_recogidas: d.cajas_recogidas ?? 0,
           cajas_devueltas: d.cajas_devueltas ?? 0,
+          maples_recogidas: d.maples_recogidas ?? 0,
           payment_method: d.payment_method ?? null,
           total_amount: d.total_amount ?? 0,
           notes: d.notes,
           delivered_at: d.delivered_at,
           items,
+          returns: (d.delivery_returns ?? []).map((r) => ({
+            egg_type_name: r.egg_types?.name ?? null, qty: r.qty, expiry_date: r.expiry_date, reason: r.reason,
+          })),
           total_cajas_plasticas: items.reduce((s, it) => s + it.cajas_plasticas, 0),
         };
       });
