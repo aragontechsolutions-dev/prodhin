@@ -30,10 +30,12 @@ export default function DebtsScreen() {
 
   const rows = useMemo(() => {
     return (debts ?? [])
-      .filter((d) => d.saldo > 0.009)
+      // Solo clientes asignados hoy (propios o por cobertura): el chofer también
+      // puede leer clientes que atendió antes, pero sus deudas no le corresponden.
+      .filter((d) => d.saldo > 0.009 && (!myCustomers || custMap.has(d.customer_id)))
       .map((d) => ({ ...d, name: custMap.get(d.customer_id) ? getDisplayName(custMap.get(d.customer_id)!) : 'Cliente' }))
       .sort((a, b) => b.saldo - a.saldo);
-  }, [debts, custMap]);
+  }, [debts, custMap, myCustomers]);
 
   const total = rows.reduce((s, r) => s + r.saldo, 0);
 
