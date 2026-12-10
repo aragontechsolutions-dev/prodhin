@@ -147,7 +147,6 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
     // "Ancla": visita desde la que sabemos el stock que quedó.
     let anchorAt: string | null = null;
     let anchorAfter: number | null = null;   // stock tras la visita ancla
-    let anchorAssumed = false;               // ancla sin conteo (se asumió 0 previo)
     let flowSinceAnchor = 0;                 // (entregado − devuelto) de visitas sin conteo
     let seenProduct = false;
 
@@ -187,14 +186,12 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
         lots = vl ?? [];
         anchorAt = v.at;
         anchorAfter = q + d;          // lo que quedó al irnos
-        anchorAssumed = false;
         flowSinceAnchor = 0;
         seenProduct = true;
       } else if (!seenProduct && d > 0) {
         // Primera entrega del producto sin conteo: asumimos que no tenía nada.
         anchorAt = v.at;
         anchorAfter = d;
-        anchorAssumed = true;
         flowSinceAnchor = 0;
         seenProduct = true;
       } else if (anchorAt != null) {
