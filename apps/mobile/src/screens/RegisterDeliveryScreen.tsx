@@ -26,7 +26,9 @@ import { useMapleBalances } from '../hooks/useMapleBalances';
 import { useCustomerDebt } from '../hooks/useDebts';
 import { useCustomerPriceHistory } from '../hooks/useCustomerPriceHistory';
 import { useCustomerShelfInsight } from '../hooks/useCustomerShelfInsight';
-import { suggestedQty } from '../lib/sellthrough';
+import { suggestedQty, lotsAtRisk } from '../lib/sellthrough';
+import BarcodeScanModal, { type ScanResult } from '../components/BarcodeScanModal';
+import { isoToDdmmyyyy, maskDate } from '../lib/dates';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
 import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
@@ -50,6 +52,17 @@ interface SaveItem {
   line_total: number | null;
   expiry_date: string | null;
 }
+
+interface ShelfLotRow { id: string; qty: string; vence: string }
+interface ExchangeRow { id: string; egg_type_id: string; qty: string; oldExp: string; newExp: string }
+type ScanTarget = 'entrega' | 'devolucion' | 'cambio' | 'existencia';
+
+const SCAN_TITLES: Record<ScanTarget, string> = {
+  entrega: 'Escanear lo que entregás',
+  devolucion: 'Escanear devoluciones',
+  cambio: 'Escanear cambio pelo a pelo',
+  existencia: 'Escanear existencia del local',
+};
 
 const STATUS_OPTIONS: { value: DeliveryStatus; label: string }[] = [
   { value: 'entregado', label: 'Entregado' },
@@ -93,8 +106,13 @@ export default function RegisterDeliveryScreen() {
   const [notes, setNotes] = useState('');
   // Devoluciones de envasado (vencidos/merma) registradas en la entrega
   const [returns, setReturns] = useState<{ id: string; egg_type_id: string; qty: string; expiry: string; reason: ReturnReason }[]>([]);
-  // Existencia en el local al llegar (paquetes por categoría envasada)
-  const [shelf, setShelf] = useState<Record<string, string>>({});
+  // Existencia en el local al llegar: por categoría envasada, uno o más
+  // lotes (cantidad + vencimiento). Ej: 6 paq vencen 15/12 y 2 el 28/12.
+  const [shelf, setShelf] = useState<Record<string, ShelfLotRow[]>>({});
+  // Cambios "pelo a pelo": mismos paquetes del mismo tipo, con fecha más lejana
+  const [exchanges, setExchanges] = useState<ExchangeRow[]>([]);
+  // Escáner de códigos de barra (para qué sección se abrió)
+  const [scanFor, setScanFor] = useState<ScanTarget | null>(null);
   // Tipo de huevo cuyo historial de precios se está viendo (modal)
   const [priceInfoFor, setPriceInfoFor] = useState<string | null>(null);
 
@@ -159,6 +177,7 @@ export default function RegisterDeliveryScreen() {
 
   const selectedIds = new Set(lines.map((l) => l.egg_type_id));
   const totalCajas = lines.reduce((s, l) => s + (l.cajas || 0), 0);
+  const totalPkgs = lines.reduce((s, l) => s + linePackages(l), 0);
 
   // Total facturado de la entrega (según precios ingresados)
   const grandTotal = useMemo(() => {
@@ -207,8 +226,9 @@ export default function RegisterDeliveryScreen() {
   const shelfTypes = useMemo(() => {
     const ids = new Set<string>(Object.keys(shelfInsight?.byType ?? {}));
     lines.forEach((l) => ids.add(l.egg_type_id));
+    Object.keys(shelf).forEach((id) => ids.add(id));
     return (eggTypes ?? []).filter((t) => t.is_packaged && ids.has(t.id));
-  }, [shelfInsight, lines, eggTypes]);
+  }, [shelfInsight, lines, eggTypes, shelf]);
 
   function fmtShortDate(iso: string | null): string {
     if (!iso) return '—';
@@ -240,8 +260,83 @@ export default function RegisterDeliveryScreen() {
     const clean = value.replace(/[^0-9/]/g, '');
     setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, vence: clean } : l)));
   }
-  function setShelfCount(id: string, value: string) {
-    setShelf((s) => ({ ...s, [id]: value.replace(/[^0-9]/g, '') }));
+  // ── Existencia por lotes ──
+  function lotsOf(typeId: string): ShelfLotRow[] {
+    return shelf[typeId] ?? [{ id: `${typeId}-0`, qty: '', vence: '' }];
+  }
+  function setLot(typeId: string, lotId: string, patch: Partial<ShelfLotRow>) {
+    setShelf((s) => ({ ...s, [typeId]: lotsOf(typeId).map((l) => (l.id === lotId ? { ...l, ...patch } : l)) }));
+  }
+  function addLot(typeId: string, init?: Partial<ShelfLotRow>) {
+    setShelf((s) => {
+      const cur = s[typeId] ?? [{ id: `${typeId}-0`, qty: '', vence: '' }];
+      // Si el único lote está vacío, se completa ese en vez de agregar otro
+      if (init && cur.length === 1 && cur[0].qty === '' && cur[0].vence === '') {
+        return { ...s, [typeId]: [{ ...cur[0], ...init }] };
+      }
+      return { ...s, [typeId]: [...cur, { id: uuidv4(), qty: '', vence: '', ...init }] };
+    });
+  }
+  function removeLot(typeId: string, lotId: string) {
+    setShelf((s) => {
+      const next = lotsOf(typeId).filter((l) => l.id !== lotId);
+      return { ...s, [typeId]: next.length ? next : [{ id: `${typeId}-0`, qty: '', vence: '' }] };
+    });
+  }
+  /** Total contado de un producto (null = no se contó). */
+  function shelfTotal(typeId: string): number | null {
+    const filled = lotsOf(typeId).filter((l) => l.qty !== '');
+    if (filled.length === 0) return null;
+    return filled.reduce((sum, l) => sum + (parseInt(l.qty, 10) || 0), 0);
+  }
+
+  // ── Cambios pelo a pelo ──
+  function addExchange(init?: Partial<ExchangeRow>) {
+    const first = envasadoTypes[0]?.id ?? '';
+    setExchanges((p) => [...p, { id: uuidv4(), egg_type_id: first, qty: '', oldExp: '', newExp: '', ...init }]);
+  }
+  function setExchange(id: string, patch: Partial<ExchangeRow>) {
+    setExchanges((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  }
+  function removeExchange(id: string) {
+    setExchanges((p) => p.filter((x) => x.id !== id));
+  }
+
+  // ── Resultado del escáner ──
+  function onScanAdd(r: ScanResult) {
+    const venc = isoToDdmmyyyy(r.date);
+    if (scanFor === 'entrega') {
+      const t = typeById(r.egg_type_id);
+      const ppb = t?.packages_per_box ?? 0;
+      setLines((prev) => {
+        const cur = prev.find((l) => l.egg_type_id === r.egg_type_id);
+        const before = cur ? linePackages(cur) : 0;
+        const total = before + r.qty;
+        const cajas = ppb > 0 ? Math.floor(total / ppb) : 0;
+        const sueltos = ppb > 0 ? total % ppb : total;
+        let vence = cur?.vence ?? '';
+        if (venc) {
+          if (!vence) vence = venc;
+          else if (vence !== venc) {
+            // Distintas fechas en la misma entrega: se guarda la más próxima
+            const a = toIsoDate(vence), b = toIsoDate(venc);
+            if (a && b && b < a) vence = venc;
+            showToast(`${t?.name ?? 'Producto'}: fechas distintas, se guarda la más próxima (${vence})`, 'info');
+          }
+        }
+        const line = {
+          egg_type_id: r.egg_type_id, cajas, sueltos: sueltos ? String(sueltos) : '',
+          precio: cur?.precio ?? suggestedPriceFor(r.egg_type_id), vence,
+        };
+        return cur ? prev.map((l) => (l.egg_type_id === r.egg_type_id ? line : l)) : [...prev, line];
+      });
+    } else if (scanFor === 'devolucion') {
+      setReturns((p) => [...p, { id: uuidv4(), egg_type_id: r.egg_type_id, qty: String(r.qty), expiry: venc, reason: 'vencimiento' }]);
+    } else if (scanFor === 'cambio') {
+      addExchange({ egg_type_id: r.egg_type_id, qty: String(r.qty), oldExp: venc, newExp: isoToDdmmyyyy(r.date2) });
+    } else if (scanFor === 'existencia') {
+      addLot(r.egg_type_id, { qty: String(r.qty), vence: venc });
+    }
   }
   // "DD/MM/AAAA" → "YYYY-MM-DD" (o null si no es válida)
   function toIsoDate(s: string): string | null {
@@ -330,10 +425,22 @@ export default function RegisterDeliveryScreen() {
     // falta de datos) — la entrega debe guardarse igual y encolarse.
     if (isOnline && isDelivered) {
       const warnings: string[] = [];
+      // Los cambios pelo a pelo también sacan paquetes frescos del camión
+      const exchangeOut = new Map<string, number>();
+      if (canCount) for (const x of exchanges) {
+        const q = parseInt(x.qty, 10) || 0;
+        if (x.egg_type_id && q > 0) exchangeOut.set(x.egg_type_id, (exchangeOut.get(x.egg_type_id) ?? 0) + q);
+      }
+      for (const [tid, q] of exchangeOut) {
+        if (!items.some((it) => it.egg_type_id === tid)) {
+          const disponible = stock.get(tid) ?? 0;
+          if (q > disponible) warnings.push(`Cambio: solo hay ${disponible} paq de ${typeById(tid)?.name ?? 'ese tipo'} en el camión (querés cambiar ${q}).`);
+        }
+      }
       for (const it of items) {
         const t = typeById(it.egg_type_id);
         const isPkg = !!t?.is_packaged;
-        const want = isPkg ? (it.packages ?? 0) : it.cajas_plasticas;
+        const want = (isPkg ? (it.packages ?? 0) : it.cajas_plasticas) + (exchangeOut.get(it.egg_type_id) ?? 0);
         const disponible = stock.get(it.egg_type_id) ?? 0;
         const unit = isPkg ? 'paq' : 'cp';
         const nombre = t?.name ?? 'ese tipo';
@@ -402,9 +509,19 @@ export default function RegisterDeliveryScreen() {
               }))
           : [],
         shelf: canCount
-          ? Object.entries(shelf)
-              .filter(([, v]) => v !== '')
-              .map(([egg_type_id, v]) => ({ egg_type_id, remaining: parseInt(v, 10) || 0 }))
+          ? Object.entries(shelf).flatMap(([egg_type_id, lots]) => lots
+              .filter((l) => l.qty !== '')
+              .map((l) => ({ egg_type_id, remaining: parseInt(l.qty, 10) || 0, expiry_date: toIsoDate(l.vence) })))
+          : [],
+        exchanges: canCount
+          ? exchanges
+              .filter((x) => x.egg_type_id && (parseInt(x.qty, 10) || 0) > 0)
+              .map((x) => ({
+                egg_type_id: x.egg_type_id,
+                qty: parseInt(x.qty, 10) || 0,
+                old_expiry_date: toIsoDate(x.oldExp),
+                new_expiry_date: toIsoDate(x.newExp),
+              }))
           : [],
       },
       {
@@ -517,11 +634,20 @@ export default function RegisterDeliveryScreen() {
         {canCount && shelfTypes.length > 0 && (
           <>
             <Text style={styles.label}>Existencia en el local</Text>
-            <Text style={styles.subHint}>Contá cuántos paquetes le quedan al cliente ANTES de entregar. Con eso calculamos cuánto vendió y cuánto conviene dejarle.</Text>
+            <Text style={styles.subHint}>Contá cuántos paquetes le quedan al cliente ANTES de entregar, separados por fecha de vencimiento si hay varias ("＋ otra fecha"). Contá también lo que tenga de antes aunque no figure en el sistema.</Text>
+            <TouchableOpacity style={styles.scanBtn} onPress={() => setScanFor('existencia')} activeOpacity={0.85}>
+              <Text style={styles.scanBtnText}>📷 Escanear existencia</Text>
+            </TouchableOpacity>
             {shelfTypes.map((t) => {
               const ins = shelfInsight?.byType[t.id];
-              const raw = shelf[t.id] ?? '';
-              const remNow = raw === '' ? null : parseInt(raw, 10) || 0;
+              const lots = lotsOf(t.id);
+              const remNow = shelfTotal(t.id);
+              const todayLots = lots
+                .filter((l) => l.qty !== '')
+                .map((l) => ({ qty: parseInt(l.qty, 10) || 0, expiry_date: toIsoDate(l.vence) }));
+              const riskToday = todayLots.some((l) => l.expiry_date)
+                ? lotsAtRisk(todayLots, new Date().toISOString(), ins?.ratePerDay ?? null)
+                : 0;
               const returnedToday = returns
                 .filter((r) => r.egg_type_id === t.id)
                 .reduce((s, r) => s + (parseInt(r.qty, 10) || 0), 0);
@@ -534,20 +660,40 @@ export default function RegisterDeliveryScreen() {
                 <View key={t.id} style={styles.shelfCard}>
                   <View style={styles.shelfTop}>
                     <Text style={styles.shelfName} numberOfLines={1}>{t.name}</Text>
-                    <View style={styles.shelfInputWrap}>
-                      <Text style={styles.shelfInputLbl}>Le quedan</Text>
+                    <Text style={styles.shelfTotal}>{remNow != null ? `Le quedan ${remNow} paq` : 'Sin contar'}</Text>
+                  </View>
+                  {lots.map((l) => (
+                    <View key={l.id} style={styles.lotRow}>
                       <TextInput
                         style={styles.shelfInput}
-                        value={raw}
-                        onChangeText={(v) => setShelfCount(t.id, v)}
+                        value={l.qty}
+                        onChangeText={(v) => setLot(t.id, l.id, { qty: v.replace(/[^0-9]/g, '') })}
                         keyboardType="number-pad"
                         placeholder="paq"
                         placeholderTextColor="#9ca3af"
                         maxLength={5}
                         selectTextOnFocus
                       />
+                      <TextInput
+                        style={styles.lotDate}
+                        value={l.vence}
+                        onChangeText={(v) => setLot(t.id, l.id, { vence: maskDate(v) })}
+                        keyboardType="number-pad"
+                        placeholder="vence DD/MM/AAAA"
+                        placeholderTextColor="#9ca3af"
+                        maxLength={10}
+                      />
+                      {lots.length > 1 && (
+                        <TouchableOpacity onPress={() => removeLot(t.id, l.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                      )}
                     </View>
-                  </View>
+                  ))}
+                  <TouchableOpacity onPress={() => addLot(t.id)} style={styles.lotAdd}>
+                    <Text style={styles.retDupText}>＋ otra fecha</Text>
+                  </TouchableOpacity>
+                  {riskToday > 0 && (
+                    <Text style={styles.shelfRisk}>⚠ {riskToday} paq se vencerían antes de venderse{ins?.ratePerDay != null ? '' : ' (vencen en menos de 7 días)'}: considerá un cambio pelo a pelo.</Text>
+                  )}
                   {ins ? (
                     <>
                       <Text style={styles.shelfInfo}>
@@ -565,8 +711,18 @@ export default function RegisterDeliveryScreen() {
                           Sugerido hoy: {sug} paq{ppb ? ` (≈ ${(sug / ppb).toFixed(1)} cajas)` : ''}
                         </Text>
                       )}
-                      {ins.expiryRisk && (
-                        <Text style={styles.shelfRisk}>⚠ Riesgo de vencimiento: no llegaría a venderse antes del {fmtShortDate(ins.lastExpiry)}</Text>
+                      {(ins.lots ?? []).some((x) => x.expiry_date) && (
+                        <Text style={styles.shelfInfo}>
+                          En el último conteo: {(ins.lots ?? []).map((x) => `${x.qty} (${x.expiry_date ? fmtShortDate(x.expiry_date) : 's/f'})`).join(' · ')}
+                        </Text>
+                      )}
+                      {ins.unregisteredStock && (
+                        <Text style={styles.shelfInfo}>ℹ Tenía mercadería que no figuraba en el sistema: se toma el conteo como base.</Text>
+                      )}
+                      {ins.expiryRisk && riskToday === 0 && (
+                        <Text style={styles.shelfRisk}>
+                          ⚠ Riesgo de vencimiento{(ins.atRiskQty ?? 0) > 0 ? `: ~${ins.atRiskQty} paq del último conteo` : `: no llegaría a venderse antes del ${fmtShortDate(ins.lastExpiry)}`}
+                        </Text>
                       )}
                     </>
                   ) : (
@@ -582,7 +738,10 @@ export default function RegisterDeliveryScreen() {
           <>
             {/* Tipos de huevo (multi-selección) */}
             <Text style={styles.label}>Tipos de huevo</Text>
-            <Text style={styles.subHint}>Tocá los tipos que se entregan. Podés registrar varios.</Text>
+            <Text style={styles.subHint}>Tocá los tipos que se entregan, o escaneá los paquetes (cantidad y vencimiento).</Text>
+            <TouchableOpacity style={styles.scanBtn} onPress={() => setScanFor('entrega')} activeOpacity={0.85}>
+              <Text style={styles.scanBtnText}>📷 Escanear paquetes</Text>
+            </TouchableOpacity>
             {loadingTypes ? (
               <ActivityIndicator color="#f59e0b" style={{ marginVertical: 12 }} />
             ) : (
@@ -681,7 +840,8 @@ export default function RegisterDeliveryScreen() {
                           <TextInput
                             style={styles.venceInput}
                             value={l.vence}
-                            onChangeText={(txt) => setVence(l.egg_type_id, txt)}
+                            onChangeText={(txt) => setVence(l.egg_type_id, maskDate(txt))}
+                            keyboardType="number-pad"
                             placeholder="DD/MM/AAAA"
                             placeholderTextColor="#9ca3af"
                             maxLength={10}
@@ -716,7 +876,7 @@ export default function RegisterDeliveryScreen() {
                   );
                 })}
                 <Text style={styles.totalEquiv}>
-                  {totalCajas} cajas plásticas{grandTotal > 0 ? ` · Total a ${payment === 'credito' ? 'crédito' : 'cobrar'}: ${formatMoney(grandTotal)}` : ''}
+                  {totalCajas} cajas plásticas{totalPkgs > 0 ? ` (${totalPkgs} paq envasados)` : ''}{grandTotal > 0 ? ` · Total a ${payment === 'credito' ? 'crédito' : 'cobrar'}: ${formatMoney(grandTotal)}` : ''}
                 </Text>
                 <Text style={styles.subHint}>El precio es opcional: dejalo vacío si no cobrás ahora.</Text>
               </View>
@@ -847,6 +1007,9 @@ export default function RegisterDeliveryScreen() {
             {/* Devoluciones de envasado (vencidos / rotos) */}
             <Text style={styles.label}>Devoluciones de envasado</Text>
             <Text style={styles.subHint}>Si el local devuelve paquetes vencidos o rotos, registralos acá (solo se registran; no afectan el cobro). Si un mismo producto viene con fechas distintas, usá "＋ otra fecha".</Text>
+            <TouchableOpacity style={styles.scanBtn} onPress={() => setScanFor('devolucion')} activeOpacity={0.85}>
+              <Text style={styles.scanBtnText}>📷 Escanear devoluciones</Text>
+            </TouchableOpacity>
             {returns.map((r) => (
               <View key={r.id} style={styles.retCard}>
                 <View style={styles.retTop}>
@@ -865,7 +1028,7 @@ export default function RegisterDeliveryScreen() {
                 </View>
                 <View style={styles.retRow}>
                   <TextInput style={styles.retQty} value={r.qty} onChangeText={(t) => setReturn(r.id, { qty: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="paquetes" placeholderTextColor="#9ca3af" />
-                  <TextInput style={styles.retExp} value={r.expiry} onChangeText={(t) => setReturn(r.id, { expiry: t.replace(/[^0-9/]/g, '') })} placeholder="Venc. DD/MM/AAAA" placeholderTextColor="#9ca3af" maxLength={10} />
+                  <TextInput style={styles.retExp} value={r.expiry} onChangeText={(t) => setReturn(r.id, { expiry: maskDate(t) })} keyboardType="number-pad" placeholder="Venc. DD/MM/AAAA" placeholderTextColor="#9ca3af" maxLength={10} />
                 </View>
                 <View style={styles.chipRow}>
                   {(['vencimiento', 'merma'] as ReturnReason[]).map((rs) => (
@@ -878,6 +1041,36 @@ export default function RegisterDeliveryScreen() {
             ))}
             <TouchableOpacity style={styles.addRet} onPress={addReturn} activeOpacity={0.8}>
               <Text style={styles.addRetText}>＋ Agregar devolución</Text>
+            </TouchableOpacity>
+
+            {/* Cambio pelo a pelo */}
+            <Text style={styles.label}>Cambio pelo a pelo</Text>
+            <Text style={styles.subHint}>Paquetes en buen estado pero por vencer que se cambian por la MISMA cantidad del mismo tipo con fecha más lejana. No es devolución: no se cobra y salen del camión los paquetes nuevos.</Text>
+            <TouchableOpacity style={styles.scanBtn} onPress={() => setScanFor('cambio')} activeOpacity={0.85}>
+              <Text style={styles.scanBtnText}>📷 Escanear cambio</Text>
+            </TouchableOpacity>
+            {exchanges.map((x) => (
+              <View key={x.id} style={styles.retCard}>
+                <View style={styles.retTop}>
+                  <Text style={styles.retTitle}>Cambio</Text>
+                  <TouchableOpacity onPress={() => removeExchange(x.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                </View>
+                <View style={styles.chipRow}>
+                  {envasadoTypes.map((et) => (
+                    <TouchableOpacity key={et.id} style={[styles.chip, x.egg_type_id === et.id && styles.chipActive]} onPress={() => setExchange(x.id, { egg_type_id: et.id })} activeOpacity={0.8}>
+                      <Text style={[styles.chipText, x.egg_type_id === et.id && styles.chipTextActive]}>{et.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput style={styles.retQty} value={x.qty} onChangeText={(t) => setExchange(x.id, { qty: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="paquetes cambiados" placeholderTextColor="#9ca3af" />
+                <View style={styles.retRow}>
+                  <TextInput style={styles.retExp} value={x.oldExp} onChangeText={(t) => setExchange(x.id, { oldExp: maskDate(t) })} keyboardType="number-pad" placeholder="Vence lo que retirás" placeholderTextColor="#9ca3af" maxLength={10} />
+                  <TextInput style={styles.retExp} value={x.newExp} onChangeText={(t) => setExchange(x.id, { newExp: maskDate(t) })} keyboardType="number-pad" placeholder="Vence lo que dejás" placeholderTextColor="#9ca3af" maxLength={10} />
+                </View>
+              </View>
+            ))}
+            <TouchableOpacity style={styles.addRet} onPress={() => addExchange()} activeOpacity={0.8}>
+              <Text style={styles.addRetText}>＋ Agregar cambio</Text>
             </TouchableOpacity>
           </>
         )}
@@ -908,6 +1101,18 @@ export default function RegisterDeliveryScreen() {
           )}
         </TouchableOpacity>
       </ScrollView>
+
+      <BarcodeScanModal
+        visible={scanFor !== null}
+        onClose={() => setScanFor(null)}
+        title={scanFor ? SCAN_TITLES[scanFor] : ''}
+        types={envasadoTypes}
+        driverId={profile?.id}
+        dateLabel={scanFor === 'cambio' ? 'Vence lo que retirás' : 'Vencimiento'}
+        date2Label={scanFor === 'cambio' ? 'Vence lo que dejás' : undefined}
+        allowBoxes={scanFor === 'entrega'}
+        onAdd={onScanAdd}
+      />
 
       {/* Historial de precios cobrados a este cliente para el tipo elegido */}
       <Modal visible={priceInfoFor !== null} transparent animationType="fade" onRequestClose={() => setPriceInfoFor(null)}>
@@ -1000,6 +1205,12 @@ const styles = StyleSheet.create({
   retActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   retDup: { paddingHorizontal: 10, height: 34, borderRadius: 10, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', alignItems: 'center', justifyContent: 'center' },
   retDupText: { color: '#92400e', fontSize: 12, fontWeight: '700' },
+  scanBtn: { backgroundColor: '#111827', borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginVertical: 4 },
+  scanBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  shelfTotal: { fontSize: 13, fontWeight: '800', color: '#0e7490' },
+  lotRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  lotDate: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', paddingHorizontal: 10, fontSize: 14, fontWeight: '600', color: '#111827' },
+  lotAdd: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 4 },
   venceInput: { width: 120, height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb', textAlign: 'center', fontSize: 14, fontWeight: '600', color: '#111827', padding: 0 },
   shelfCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#c7d2fe', padding: 12, gap: 4, marginTop: 8 },
   shelfTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

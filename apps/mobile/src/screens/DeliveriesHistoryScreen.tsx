@@ -68,7 +68,7 @@ function eggDotColor(color: EggType['color']): string {
 }
 
 /* Tarjeta de categoría con animación de entrada escalonada */
-function CategoryTile({ index, name, color, cp, isPackaged }: { index: number; name: string; color: EggType['color']; cp: number; isPackaged: boolean }) {
+function CategoryTile({ index, name, color, cp, paq, isPackaged }: { index: number; name: string; color: EggType['color']; cp: number; paq: number; isPackaged: boolean }) {
   const anim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(anim, { toValue: 1, duration: 350, delay: index * 55, useNativeDriver: true }).start();
@@ -85,10 +85,24 @@ function CategoryTile({ index, name, color, cp, isPackaged }: { index: number; n
         </View>
         <Text style={styles.catName} numberOfLines={2}>{name}</Text>
       </View>
-      <Text style={styles.catCp}>{cp} <Text style={styles.catCpUnit}>cp</Text></Text>
-      <Text style={styles.catCajones}>{formatCajonesFor(cp, isPackaged)} cajones</Text>
+      {isPackaged ? (
+        <>
+          <Text style={styles.catCp}>{paq} <Text style={styles.catCpUnit}>paq</Text></Text>
+          <Text style={styles.catCajones}>{cp} cp · {formatCajonesFor(cp, isPackaged)} cajones</Text>
+        </>
+      ) : (
+        <>
+          <Text style={styles.catCp}>{cp} <Text style={styles.catCpUnit}>cp</Text></Text>
+          <Text style={styles.catCajones}>{formatCajonesFor(cp, isPackaged)} cajones</Text>
+        </>
+      )}
     </Animated.View>
   );
+}
+
+/** Paquetes de una línea envasada (si se cargó por paquete, ese valor; si no, cajas × paq/caja). */
+function itemPackages(it: { packages: number | null; cajas_plasticas: number; packages_per_box: number | null }): number {
+  return it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0);
 }
 
 function normalizeRow(d: MyDeliveryRow): MyDeliveryRow {
@@ -96,7 +110,8 @@ function normalizeRow(d: MyDeliveryRow): MyDeliveryRow {
     ...d,
     items: (d.items ?? []).map((it) => ({ ...it, expiry_date: it.expiry_date ?? null })),
     returns: d.returns ?? [],
-    shelf: d.shelf ?? [],
+    shelf: (d.shelf ?? []).map((sh) => ({ ...sh, expiry_date: sh.expiry_date ?? null })),
+    exchanges: d.exchanges ?? [],
     maples_recogidas: d.maples_recogidas ?? 0,
   };
 }
@@ -130,7 +145,7 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                       <Text style={styles.detailItemName} numberOfLines={1}>{it.egg_type_name ?? 'Categoría'}</Text>
                       <Text style={styles.detailItemQty}>
                         {it.is_packaged
-                          ? `${it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0)} paq`
+                          ? `${itemPackages(it)} paq (${it.cajas_plasticas} cp)`
                           : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
                         {it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
                         {it.expiry_date ? ` · vence ${fmtIsoDate(it.expiry_date)}` : ''}
@@ -147,7 +162,23 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                 <>
                   <Text style={styles.detailSection}>Existencia en el local (al llegar)</Text>
                   {d.shelf.map((sh, i) => (
-                    <View key={i} style={styles.detailRow}><Text style={styles.detailLbl}>{sh.egg_type_name ?? 'Categoría'}</Text><Text style={styles.detailVal}>{sh.remaining} paq</Text></View>
+                    <View key={i} style={styles.detailRow}><Text style={styles.detailLbl}>{sh.egg_type_name ?? 'Categoría'}</Text><Text style={styles.detailVal}>{sh.remaining} paq{sh.expiry_date ? ` · vence ${fmtIsoDate(sh.expiry_date)}` : ''}</Text></View>
+                  ))}
+                </>
+              )}
+              {d.exchanges.length > 0 && (
+                <>
+                  <Text style={styles.detailSection}>Cambios pelo a pelo</Text>
+                  {d.exchanges.map((x, i) => (
+                    <View key={i} style={styles.detailRow}>
+                      <Text style={styles.detailLbl}>
+                        {x.egg_type_name ?? 'Categoría'}
+                        {x.old_expiry_date || x.new_expiry_date
+                          ? ` (${x.old_expiry_date ? fmtIsoDate(x.old_expiry_date) : '¿?'} → ${x.new_expiry_date ? fmtIsoDate(x.new_expiry_date) : '¿?'})`
+                          : ''}
+                      </Text>
+                      <Text style={styles.detailVal}>{x.qty} paq</Text>
+                    </View>
                   ))}
                 </>
               )}
@@ -205,7 +236,7 @@ export default function DeliveriesHistoryScreen() {
   // Al cambiar filtros o rango, volver a la primera página.
   useEffect(() => { setPage(1); }, [rangeKey, customRange, query, eggFilter, pageSize]);
 
-  const { view, summary, categorySummary, totalCp, totalCajones } = useMemo(() => {
+  const { view, summary, categorySummary, totalCp, totalCajones, totalPaq } = useMemo(() => {
     const q = query.trim().toLowerCase();
     // Las filas pueden venir de la caché guardada por una versión anterior de
     // la app (sin devoluciones/existencia/maples): se completan con valores
@@ -248,17 +279,22 @@ export default function DeliveriesHistoryScreen() {
 
     // Resumen por categoría (cp por tipo, sobre base = sin filtro de categoría)
     const cpByType = new Map<string, number>();
+    const paqByType = new Map<string, number>();
     for (const d of base) {
       if (d.status !== 'entregado') continue;
-      for (const it of d.items) cpByType.set(it.egg_type_id, (cpByType.get(it.egg_type_id) ?? 0) + it.cajas_plasticas);
+      for (const it of d.items) {
+        cpByType.set(it.egg_type_id, (cpByType.get(it.egg_type_id) ?? 0) + it.cajas_plasticas);
+        if (it.is_packaged) paqByType.set(it.egg_type_id, (paqByType.get(it.egg_type_id) ?? 0) + itemPackages(it));
+      }
     }
     const categorySummary = (eggTypes ?? [])
-      .map((t) => ({ id: t.id, name: t.name, color: t.color, cp: cpByType.get(t.id) ?? 0, is_packaged: t.is_packaged }))
-      .filter((c) => c.cp > 0);
+      .map((t) => ({ id: t.id, name: t.name, color: t.color, cp: cpByType.get(t.id) ?? 0, paq: paqByType.get(t.id) ?? 0, is_packaged: t.is_packaged }))
+      .filter((c) => c.cp > 0 || c.paq > 0);
     const totalCp = categorySummary.reduce((s, c) => s + c.cp, 0);
     const totalCajones = categorySummary.reduce((s, c) => s + c.cp / (c.is_packaged ? 3 : 2), 0);
+    const totalPaq = categorySummary.reduce((s, c) => s + (c.is_packaged ? c.paq : 0), 0);
 
-    return { view, summary, categorySummary, totalCp, totalCajones };
+    return { view, summary, categorySummary, totalCp, totalCajones, totalPaq };
   }, [deliveries, eggTypes, query, eggFilter]);
 
   const totalPages = Math.max(1, Math.ceil(view.length / pageSize));
@@ -307,16 +343,18 @@ export default function DeliveriesHistoryScreen() {
             {d.items.map((it) => (
               <View key={it.id} style={styles.itemChip}>
                 <View style={[styles.itemDot, { backgroundColor: eggDotColor(it.egg_type_color) }]} />
-                <Text style={styles.itemText}>{it.egg_type_name ?? '¿?'} · {it.cajas_plasticas} cp</Text>
+                <Text style={styles.itemText}>{it.egg_type_name ?? '¿?'} · {it.is_packaged ? `${itemPackages(it)} paq (${it.cajas_plasticas} cp)` : `${it.cajas_plasticas} cp`}</Text>
               </View>
             ))}
           </View>
         )}
-        {(d.returns.length > 0 || d.shelf.length > 0) && (
+        {(d.returns.length > 0 || d.shelf.length > 0 || d.exchanges.length > 0) && (
           <Text style={styles.extraInfo}>
-            {d.returns.length > 0 ? `↩ ${d.returns.reduce((s, r) => s + r.qty, 0)} paq devueltos` : ''}
-            {d.returns.length > 0 && d.shelf.length > 0 ? ' · ' : ''}
-            {d.shelf.length > 0 ? '📋 existencia contada' : ''}
+            {[
+              d.returns.length > 0 ? `↩ ${d.returns.reduce((s, r) => s + r.qty, 0)} paq devueltos` : '',
+              d.exchanges.length > 0 ? `🔄 ${d.exchanges.reduce((s, x) => s + x.qty, 0)} paq cambiados` : '',
+              d.shelf.length > 0 ? '📋 existencia contada' : '',
+            ].filter(Boolean).join(' · ')}
           </Text>
         )}
         <Text style={styles.verDetalle}>Ver detalle ›</Text>
@@ -333,12 +371,12 @@ export default function DeliveriesHistoryScreen() {
           <>
             <View style={styles.catTotalRow}>
               <Text style={styles.catTotalLbl}>Total entregado</Text>
-              <Text style={styles.catTotalVal}>{totalCp} cp · {totalCajonesFmt} cajones</Text>
+              <Text style={styles.catTotalVal}>{totalCp} cp · {totalCajonesFmt} cajones{totalPaq > 0 ? ` · ${totalPaq} paq envasados` : ''}</Text>
             </View>
             <Text style={styles.catNote}>Solo se muestran las categorías que tuvieron entregas.</Text>
             <View style={styles.catGrid} key={animKey}>
               {categorySummary.map((c, i) => (
-                <CategoryTile key={c.id} index={i} name={c.name} color={c.color} cp={c.cp} isPackaged={c.is_packaged} />
+                <CategoryTile key={c.id} index={i} name={c.name} color={c.color} cp={c.cp} paq={c.paq} isPackaged={c.is_packaged} />
               ))}
             </View>
           </>

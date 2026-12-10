@@ -47,7 +47,7 @@ const FIELD_LABELS: Record<string, string> = {
   min_price: 'Precio mínimo', maples_per_box: 'Maples por caja',
   method: 'Forma de cobro', proof_path: 'Comprobante',
   packages: 'Paquetes',
-  reason: 'Motivo', uses_plastic_maples: 'Usa maples plásticos', maples_recogidas: 'Maples recogidos', remaining: 'Le quedaban',
+  reason: 'Motivo', uses_plastic_maples: 'Usa maples plásticos', maples_recogidas: 'Maples recogidos', remaining: 'Le quedaban', old_expiry_date: 'Vence (retirado)', new_expiry_date: 'Vence (nuevo)', code: 'Código de barras',
   system_qty: 'Sistema (cp)', counted_qty: 'Contado (cp)',
   resolution_reason: 'Motivo del ajuste', resolution_note: 'Nota del ajuste', resolved_at: 'Resuelto',
 };

@@ -69,6 +69,7 @@ export default function DeliveryDetailModal({ delivery, onClose }: { delivery: D
                       {it.is_packaged
                         ? `${pkgs} paquetes${it.packages_per_box ? ` (${Math.floor(pkgs / it.packages_per_box)} cajas${pkgs % it.packages_per_box ? ` + ${pkgs % it.packages_per_box} sueltos` : ''})` : ''}`
                         : `${formatCajonesFor(it.cajas_plasticas, false)} cajones (${it.cajas_plasticas} cp)`}
+                      {it.is_packaged && ` · ${it.cajas_plasticas} cp`}
                       {it.unit_price != null && ` · ${formatMoney(it.unit_price)} c/u`}
                       {it.expiry_date && <span className="text-amber-700 dark:text-amber-400"> · vence {fmtIsoDate(it.expiry_date)}</span>}
                     </p>
@@ -87,7 +88,19 @@ export default function DeliveryDetailModal({ delivery, onClose }: { delivery: D
           {d.shelf.length > 0 && (
             <Section title="Existencia en el local (al llegar)">
               {d.shelf.map((s, i) => (
-                <Row key={i} label={s.egg_type_name ?? '¿?'} value={`${s.remaining} paq`} />
+                <Row key={i} label={s.egg_type_name ?? '¿?'} value={`${s.remaining} paq${s.expiry_date ? ` · vence ${fmtIsoDate(s.expiry_date)}` : ''}`} />
+              ))}
+            </Section>
+          )}
+
+          {d.exchanges.length > 0 && (
+            <Section title="Cambios pelo a pelo">
+              {d.exchanges.map((x, i) => (
+                <Row
+                  key={i}
+                  label={`${x.egg_type_name ?? '¿?'}${x.old_expiry_date || x.new_expiry_date ? ` · ${x.old_expiry_date ? fmtIsoDate(x.old_expiry_date) : '¿?'} → ${x.new_expiry_date ? fmtIsoDate(x.new_expiry_date) : '¿?'}` : ''}`}
+                  value={`${x.qty} paq`}
+                />
               ))}
             </Section>
           )}

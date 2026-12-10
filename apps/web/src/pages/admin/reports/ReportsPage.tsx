@@ -77,6 +77,13 @@ function returnsSummary(row: DeliveryRow): string {
     .join(', ');
 }
 
+function exchangesSummary(row: DeliveryRow): string {
+  if (!row.exchanges || row.exchanges.length === 0) return '';
+  return row.exchanges
+    .map((x) => `${x.egg_type_name ?? '¿?'} ${x.qty} paq${x.old_expiry_date || x.new_expiry_date ? ` (${x.old_expiry_date ? fmtIsoDate(x.old_expiry_date) : '¿?'} → ${x.new_expiry_date ? fmtIsoDate(x.new_expiry_date) : '¿?'})` : ''}`)
+    .join(', ');
+}
+
 function paymentBadge(r: DeliveryRow) {
   if (r.status !== 'entregado' || !r.payment_method) return <span className="text-gray-400">—</span>;
   return r.payment_method === 'credito'
@@ -186,7 +193,7 @@ export default function ReportsPage() {
 
   // Desglose por tipo de huevo
   const byEggType = useMemo(() => {
-    const map = new Map<string, { name: string; color: string | null; cajasPlasticas: number; visitas: number }>();
+    const map = new Map<string, { name: string; color: string | null; cajasPlasticas: number; paquetes: number; isPackaged: boolean; visitas: number }>();
     for (const r of rows) {
       for (const it of r.items) {
         const key = it.egg_type_id;
@@ -194,9 +201,12 @@ export default function ReportsPage() {
           name: it.egg_type_name ?? '¿?',
           color: it.egg_type_color,
           cajasPlasticas: 0,
+          paquetes: 0,
+          isPackaged: it.is_packaged,
           visitas: 0,
         };
         prev.cajasPlasticas += it.cajas_plasticas;
+        if (it.is_packaged) prev.paquetes += it.packages != null ? it.packages : it.cajas_plasticas * (it.packages_per_box ?? 0);
         prev.visitas += 1;
         map.set(key, prev);
       }
@@ -256,7 +266,7 @@ export default function ReportsPage() {
   const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(rows, 20);
 
   function exportCsv() {
-    const header = ['Fecha', 'Cliente', 'Chofer', 'Estado', 'Detalle', 'Cajones', 'Pago', 'Total (UYU)', 'Cajas recogidas', 'Cajas devueltas', 'Maples recogidos', 'Devoluciones', 'Notas'];
+    const header = ['Fecha', 'Cliente', 'Chofer', 'Estado', 'Detalle', 'Cajones', 'Pago', 'Total (UYU)', 'Cajas recogidas', 'Cajas devueltas', 'Maples recogidos', 'Devoluciones', 'Cambios pelo a pelo', 'Notas'];
     const lines = rows.map((r) => [
       fmtDateTime(r.delivered_at),
       r.customer_name,
@@ -270,6 +280,7 @@ export default function ReportsPage() {
       String(r.cajas_devueltas ?? 0),
       String(r.maples_recogidas ?? 0),
       returnsSummary(r).replace(/"/g, "'"),
+      exchangesSummary(r).replace(/"/g, "'"),
       (r.notes ?? '').replace(/"/g, "'").replace(/\n/g, ' '),
     ]);
     // Anti CSV-injection: una celda que empieza con = + - @ (o tab/CR) podría
@@ -415,7 +426,7 @@ export default function ReportsPage() {
                           <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">{t.name}</span>
                         </div>
                         <span className="text-sm font-bold text-gray-900 dark:text-gray-100 whitespace-nowrap ml-2">
-                          {formatCajones(t.cajasPlasticas)} cj <span className="text-xs font-normal text-gray-400">· {t.visitas} ent.</span>
+                          {t.isPackaged ? `${t.paquetes} paq · ` : ''}{formatCajones(t.cajasPlasticas)} cj <span className="text-xs font-normal text-gray-400">· {t.visitas} ent.</span>
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
@@ -588,6 +599,7 @@ export default function ReportsPage() {
                           <td className="px-5 py-3 text-gray-600 dark:text-gray-300">
                             {itemsSummary(r)}
                             {returnsSummary(r) && <span className="block text-xs text-rose-600 dark:text-rose-400 mt-0.5">↩ Devol: {returnsSummary(r)}</span>}
+                            {exchangesSummary(r) && <span className="block text-xs text-sky-600 dark:text-sky-400 mt-0.5">🔄 Cambio: {exchangesSummary(r)}</span>}
                           </td>
                           <td className="px-5 py-3 text-right font-semibold text-gray-900 dark:text-gray-100">
                             {r.status === 'entregado' ? formatCajones(r.total_cajas_plasticas) : '—'}

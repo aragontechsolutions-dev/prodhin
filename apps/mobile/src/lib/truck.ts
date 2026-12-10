@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { MyDeliveryRow } from '../hooks/useMyDeliveries';
+import type { MyDeliveryRow, DeliveryItemRow } from '../hooks/useMyDeliveries';
 
 export interface TruckLoadRow {
   id: string;
@@ -160,7 +160,7 @@ export function extractoFor(
   const movements: Movement[] = [];
   if (hasBase) movements.push({ kind: 'base', qty: baseVal, at: baseIso, label: 'Recuento base', running: 0 });
 
-  const evts: { at: number; mv: Omit<Movement, 'running'> }[] = [];
+  const evts: { at: number; mv: Movement }[] = [];
   for (const l of loads) {
     if (l.egg_type_id !== typeId) continue;
     const at = new Date(l.created_at).getTime();

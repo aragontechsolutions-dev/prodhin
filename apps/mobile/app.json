@@ -2,7 +2,7 @@
   "expo": {
     "name": "SISGESDEL Drivers",
     "slug": "prodhin-mobile",
-    "version": "1.1.15",
+    "version": "1.1.16",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,8 @@
     },
     "plugins": [
       ["expo-location", { "locationAlwaysAndWhenInUsePermission": "Esta app necesita tu ubicación para mostrarte en el mapa." }],
-      ["expo-image-picker", { "cameraPermission": "Esta app necesita la cámara para fotografiar las ofertas de la competencia." }]
+      ["expo-image-picker", { "cameraPermission": "Esta app necesita la cámara para fotografiar las ofertas de la competencia." }],
+      ["expo-camera", { "cameraPermission": "Esta app usa la cámara para fotografiar ofertas y escanear códigos de barra de los paquetes.", "recordAudioAndroid": false }]
     ],
     "extra": {
       "eas": {

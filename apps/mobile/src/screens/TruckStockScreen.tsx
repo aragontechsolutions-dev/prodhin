@@ -58,6 +58,11 @@ export default function TruckStockScreen() {
     }
     return Math.round(t);
   }, [stock, eggTypes]);
+  // Paquetes envasados en el camión
+  const totalPaq = useMemo(
+    () => (eggTypes ?? []).reduce((s, et) => s + (et.is_packaged ? Math.max(0, stock.get(et.id) ?? 0) : 0), 0),
+    [stock, eggTypes],
+  );
 
   return (
     <View style={styles.container}>
@@ -83,7 +88,7 @@ export default function TruckStockScreen() {
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>En el camión ahora</Text>
             <Text style={styles.heroTotal}>{totalCp} <Text style={styles.heroUnit}>cp</Text></Text>
-            <Text style={styles.heroSub}>≈ {formatCajones(totalCp)} cajones (equivalente)</Text>
+            <Text style={styles.heroSub}>≈ {formatCajones(totalCp)} cajones (equivalente){totalPaq > 0 ? ` · ${totalPaq} paq envasados` : ''}</Text>
           </View>
 
           {/* Lista por tipo */}

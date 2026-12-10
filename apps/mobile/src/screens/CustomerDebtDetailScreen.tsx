@@ -44,7 +44,7 @@ function eggDot(color: 'rojo' | 'blanco' | null): string {
 
 // Huevos de una línea: suelto = cp × maples × 30; envasado = cp × paquetes × huevos/paq.
 function eggsInLine(it: DebtDeliveryItem): number {
-  if (it.is_packaged) return it.cajas_plasticas * (it.packages_per_box ?? 0) * (it.eggs_per_package ?? 0);
+  if (it.is_packaged) return (it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0)) * (it.eggs_per_package ?? 0);
   return it.cajas_plasticas * (it.maples_per_box ?? 6) * 30;
 }
 
@@ -110,7 +110,7 @@ export default function CustomerDebtDetailScreen() {
                     <View style={[styles.itemDot, { backgroundColor: eggDot(it.color) }]} />
                     <Text style={styles.itemName} numberOfLines={1}>{it.egg_type_name ?? 'Categoría'}</Text>
                     <Text style={styles.itemQty}>
-                      {it.cajas_plasticas} cp · {formatCajonesFor(it.cajas_plasticas, it.is_packaged)} cj · ~{grp(eggsInLine(it))} huevos
+                      {it.is_packaged ? `${it.packages ?? it.cajas_plasticas * (it.packages_per_box ?? 0)} paq · ` : ''}{it.cajas_plasticas} cp · {formatCajonesFor(it.cajas_plasticas, it.is_packaged)} cj · ~{grp(eggsInLine(it))} huevos
                     </Text>
                   </View>
                 ))

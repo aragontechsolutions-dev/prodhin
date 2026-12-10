@@ -230,6 +230,11 @@ export default function RotationPage() {
                             </td>
                             <td className="px-4 py-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
                               {r.p.lastCountAt ? `${fmtDate(r.p.lastCountAt)} · quedaban ${r.p.lastRemaining}` : 'Sin conteo'}
+                              {r.p.lots.some((l) => l.expiry_date) && (
+                                <span className="block text-xs text-gray-500 dark:text-gray-400">
+                                  {r.p.lots.map((l) => `${l.qty} (${l.expiry_date ? fmtIsoDate(l.expiry_date) : 's/f'})`).join(' · ')}
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-right font-semibold text-gray-900 dark:text-gray-100">{fmtRate(r.p.ratePerDay)}</td>
                             <td className="px-4 py-3 text-right text-gray-700 dark:text-gray-300">{r.p.estimatedStockNow ?? '—'}</td>
@@ -243,8 +248,15 @@ export default function RotationPage() {
                             </td>
                             <td className="px-4 py-3">
                               {r.p.expiryRisk
-                                ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full text-rose-700 dark:text-rose-400 bg-rose-100 dark:bg-rose-900/30">⚠ Vence antes de venderse</span>
+                                ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full text-rose-700 dark:text-rose-400 bg-rose-100 dark:bg-rose-900/30 whitespace-nowrap">
+                                    ⚠ {r.p.atRiskQty > 0 ? `${r.p.atRiskQty} paq vencerían` : 'Vence antes de venderse'}
+                                  </span>
                                 : <span className="text-gray-300 dark:text-gray-600">—</span>}
+                              {r.p.unregisteredStock && (
+                                <span className="block mt-1 text-xs text-sky-700 dark:text-sky-400" title="El conteo mostró más mercadería de la que el sistema conocía (stock previo o de otra fuente). Se toma el conteo como base.">
+                                  ℹ stock previo no registrado
+                                </span>
+                              )}
                             </td>
                           </tr>
                           {isOpen && (
@@ -254,6 +266,7 @@ export default function RotationPage() {
                                   Entregado en el período: <strong>{r.p.totalDelivered} paq</strong> · Devuelto: <strong>{r.p.totalReturned} paq</strong>
                                   {' '}· Visita cada ≈ <strong>{r.avgGapDays != null ? `${Math.round(r.avgGapDays)} días` : '7 días (sin datos)'}</strong>
                                   {r.p.daysToSellStock != null && <> · Con lo que tiene le alcanza ≈ <strong>{Math.round(r.p.daysToSellStock)} días</strong></>}
+                                  {r.p.atRiskQty > 0 && <> · <span className="text-rose-600 dark:text-rose-400">conviene un cambio pelo a pelo de ~{r.p.atRiskQty} paq</span></>}
                                 </p>
                                 {r.p.intervals.length === 0 ? (
                                   <p className="text-gray-400">Todavía no hay intervalos medidos (falta un conteo de existencia posterior a una entrega).</p>

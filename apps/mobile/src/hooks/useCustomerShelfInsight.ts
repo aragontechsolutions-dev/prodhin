@@ -13,7 +13,7 @@ interface RawVisit {
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
   delivery_returns: { egg_type_id: string; qty: number }[];
-  delivery_shelf_counts: { egg_type_id: string; remaining: number }[];
+  delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
 
 export interface CustomerShelfInsight {
@@ -39,7 +39,7 @@ export function useCustomerShelfInsight(customerId?: string) {
           delivered_at, status,
           delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
           delivery_returns(egg_type_id, qty),
-          delivery_shelf_counts(egg_type_id, remaining)
+          delivery_shelf_counts(egg_type_id, remaining, expiry_date)
         `)
         .eq('customer_id', customerId!)
         .neq('status', 'cliente_ausente')
@@ -57,7 +57,7 @@ export function useCustomerShelfInsight(customerId?: string) {
           return { egg_type_id: it.egg_type_id, qty, expiry_date: it.expiry_date };
         }),
         returned: (v.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty })),
-        shelf: (v.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining })),
+        shelf: (v.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: s.expiry_date })),
       }));
 
       const map = computeSellThrough(visits);

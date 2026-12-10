@@ -22,7 +22,7 @@ interface Raw {
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
   delivery_returns: { egg_type_id: string; qty: number }[];
-  delivery_shelf_counts: { egg_type_id: string; remaining: number }[];
+  delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
 
 /**
@@ -41,7 +41,7 @@ export function useCustomerRotation(days: number) {
           customer_id, delivered_at, status,
           delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
           delivery_returns(egg_type_id, qty),
-          delivery_shelf_counts(egg_type_id, remaining)
+          delivery_shelf_counts(egg_type_id, remaining, expiry_date)
         `)
         .gte('delivered_at', since)
         .neq('status', 'cliente_ausente')
@@ -64,7 +64,7 @@ export function useCustomerRotation(days: number) {
           at: d.delivered_at,
           delivered,
           returned: (d.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty })),
-          shelf: (d.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining })),
+          shelf: (d.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: s.expiry_date })),
         };
         const arr = byCustomer.get(d.customer_id) ?? [];
         arr.push(v);

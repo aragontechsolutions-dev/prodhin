@@ -13,6 +13,8 @@ import Modal from '../../../components/ui/Modal';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import ConfirmDialog from '../../../components/ui/ConfirmDialog';
+import BarcodesModal from './BarcodesModal';
+import { useEggTypeBarcodes } from '../../../hooks/useEggTypeBarcodes';
 
 const colorOptions = [
   { value: '', label: 'Sin color (otro)' },
@@ -35,6 +37,8 @@ export default function EggTypesPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<EggType | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<EggType | null>(null);
+  const [barcodesFor, setBarcodesFor] = useState<EggType | null>(null);
+  const { data: barcodes } = useEggTypeBarcodes();
 
   const [form, setForm] = useState({ name: '', color: '' as '' | 'rojo' | 'blanco', sort_order: 0, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '', uses_plastic_maples: false });
 
@@ -176,6 +180,9 @@ export default function EggTypesPage() {
                           <p className="text-gray-400 dark:text-gray-500 mt-0.5">
                             {t.min_price != null ? `mín. $${t.min_price}/envase` : 'sin precio mín.'}
                           </p>
+                          <button onClick={() => setBarcodesFor(t)} className="mt-1 text-primary-600 dark:text-primary-400 hover:underline font-semibold">
+                            ▥ {(barcodes ?? []).filter((b) => b.egg_type_id === t.id).length} código(s) de barra
+                          </button>
                         </div>
                       ) : (
                         <div>
@@ -212,6 +219,8 @@ export default function EggTypesPage() {
         Consejo: si una categoría ya tiene entregas o preferencias, no se puede eliminar.
         Desactivala para que deje de aparecer en la app sin perder el historial.
       </p>
+
+      <BarcodesModal eggType={barcodesFor} onClose={() => setBarcodesFor(null)} />
 
       {/* Modal crear/editar */}
       <Modal

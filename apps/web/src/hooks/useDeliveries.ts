@@ -48,7 +48,8 @@ export interface DeliveryRow {
   delivered_at: string;
   items: DeliveryItemRow[];
   returns: { egg_type_name: string | null; qty: number; expiry_date: string | null; reason: string }[];
-  shelf: { egg_type_name: string | null; remaining: number }[];
+  shelf: { egg_type_name: string | null; remaining: number; expiry_date: string | null }[];
+  exchanges: { egg_type_name: string | null; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
   total_cajas_plasticas: number;
 }
 
@@ -76,7 +77,8 @@ interface RawDelivery {
   notes: string | null;
   delivered_at: string;
   delivery_returns: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
-  delivery_shelf_counts: { remaining: number; egg_types: { name: string } | null }[];
+  delivery_shelf_counts: { remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_exchanges: { qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -125,7 +127,8 @@ export function useDeliveries(filters: DeliveryFilters) {
           profiles!driver_id(full_name),
           delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box)),
           delivery_returns(qty, expiry_date, reason, egg_types(name)),
-          delivery_shelf_counts(remaining, egg_types(name))
+          delivery_shelf_counts(remaining, expiry_date, egg_types(name)),
+          delivery_exchanges(qty, old_expiry_date, new_expiry_date, egg_types(name))
         `)
         .gte('delivered_at', fromTs)
         .lte('delivered_at', toTs)
@@ -170,7 +173,10 @@ export function useDeliveries(filters: DeliveryFilters) {
           returns: (d.delivery_returns ?? []).map((r) => ({
             egg_type_name: r.egg_types?.name ?? null, qty: r.qty, expiry_date: r.expiry_date, reason: r.reason,
           })),
-          shelf: (d.delivery_shelf_counts ?? []).map((sc) => ({ egg_type_name: sc.egg_types?.name ?? null, remaining: sc.remaining })),
+          shelf: (d.delivery_shelf_counts ?? []).map((sc) => ({ egg_type_name: sc.egg_types?.name ?? null, remaining: sc.remaining, expiry_date: sc.expiry_date ?? null })),
+          exchanges: (d.delivery_exchanges ?? []).map((x) => ({
+            egg_type_name: x.egg_types?.name ?? null, qty: x.qty, old_expiry_date: x.old_expiry_date, new_expiry_date: x.new_expiry_date,
+          })),
           total_cajas_plasticas: items.reduce((s, it) => s + it.cajas_plasticas, 0),
         };
       });

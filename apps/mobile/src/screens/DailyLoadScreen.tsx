@@ -78,6 +78,12 @@ export default function DailyLoadScreen() {
   const [actualById, setActualById] = useState<Record<string, string>>({});
   const [discNote, setDiscNote] = useState('');
 
+  // Envasados: equivalente en paquetes de N cajas plásticas (" · 72 paq")
+  const paqOf = (typeId: string, cp: number): string => {
+    const t = (eggTypes ?? []).find((x) => x.id === typeId);
+    return t?.is_packaged && t.packages_per_box && cp > 0 ? ` (${cp * t.packages_per_box} paq)` : '';
+  };
+
   const eggName = useMemo(() => {
     const m = new Map<string, string>();
     (eggTypes ?? []).forEach((t) => m.set(t.id, t.name));
@@ -251,7 +257,7 @@ export default function DailyLoadScreen() {
                   />
                 </View>
               ) : (
-                <Text style={styles.confirmQty}>{it.cajas_plasticas} cp</Text>
+                <Text style={styles.confirmQty}>{it.cajas_plasticas} cp{paqOf(it.egg_type_id, it.cajas_plasticas)}</Text>
               )}
             </View>
           ))}
@@ -350,6 +356,9 @@ export default function DailyLoadScreen() {
                       <Text style={styles.typeSub}>
                         demanda {s.suggested} · en camión {s.inTruck} cp
                       </Text>
+                      {paqOf(s.eggTypeId, s.toLoad) !== '' && (
+                        <Text style={styles.typeSub}>a cargar {s.toLoad} cp{paqOf(s.eggTypeId, s.toLoad)}</Text>
+                      )}
                     </View>
                     <View style={styles.toLoadBox}>
                       <Text style={[styles.typeQty, s.toLoad === 0 && styles.typeQtyDone]}>{s.toLoad}</Text>

@@ -15,6 +15,15 @@ export interface DeliveryLineInput {
 export interface ShelfCountInput {
   egg_type_id: string;
   remaining: number;           // lo que le quedaba al cliente al llegar (paquetes si envasado)
+  expiry_date?: string | null; // lote: vencimiento de esos paquetes (YYYY-MM-DD). Varias filas por producto.
+}
+
+/** Cambio "pelo a pelo": N paquetes por vencer ↔ N del mismo tipo con fecha más lejana. */
+export interface DeliveryExchangeInput {
+  egg_type_id: string;
+  qty: number;                     // paquetes cambiados
+  old_expiry_date?: string | null; // vencimiento de lo que se retira
+  new_expiry_date?: string | null; // vencimiento de lo que se deja
 }
 
 export type DeliveryMode = 'cp' | 'cartones';
@@ -43,7 +52,8 @@ export interface CreateDeliveryInput {
   delivered_at: string; // ISO
   items: DeliveryLineInput[];
   returns?: DeliveryReturnInput[]; // devoluciones de envasado (vencidos/merma)
-  shelf?: ShelfCountInput[];       // existencia en el local al llegar
+  shelf?: ShelfCountInput[];       // existencia en el local al llegar (por lote)
+  exchanges?: DeliveryExchangeInput[]; // cambios pelo a pelo
 }
 
 export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
@@ -57,7 +67,7 @@ export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
  * entrega, de modo que reintentar deja el mismo estado final.
  */
 export async function createDelivery(input: CreateDeliveryInput): Promise<void> {
-  const { items, returns, shelf, ...header } = input;
+  const { items, returns, shelf, exchanges, ...header } = input;
 
   const { error: dErr } = await supabase
     .from('deliveries')
@@ -126,9 +136,27 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
   if (scDel) throw scDel;
   const shelfRows = (shelf ?? [])
     .filter((s) => s.egg_type_id && s.remaining >= 0)
-    .map((s) => ({ delivery_id: header.id, egg_type_id: s.egg_type_id, remaining: s.remaining }));
+    .map((s) => ({ delivery_id: header.id, egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: s.expiry_date ?? null }));
   if (shelfRows.length > 0) {
     const { error: sErr } = await supabase.from('delivery_shelf_counts').insert(shelfRows);
     if (sErr) throw sErr;
+  }
+
+  // Cambios pelo a pelo (idempotente: borrar y re-insertar). Solo si hay:
+  // así las entregas sin cambios no dependen de la tabla nueva.
+  const exRows = (exchanges ?? [])
+    .filter((x) => x.egg_type_id && x.qty > 0)
+    .map((x) => ({
+      delivery_id: header.id,
+      egg_type_id: x.egg_type_id,
+      qty: x.qty,
+      old_expiry_date: x.old_expiry_date ?? null,
+      new_expiry_date: x.new_expiry_date ?? null,
+    }));
+  if (exRows.length > 0) {
+    const { error: exDel } = await supabase.from('delivery_exchanges').delete().eq('delivery_id', header.id);
+    if (exDel) throw exDel;
+    const { error: exErr } = await supabase.from('delivery_exchanges').insert(exRows);
+    if (exErr) throw exErr;
   }
 }

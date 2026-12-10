@@ -51,6 +51,7 @@ export function useCustomerDebt(customerId?: string) {
 // ── Detalle por cliente (entregas a crédito + cobros) ───────
 export interface DebtDeliveryItem {
   cajas_plasticas: number;
+  packages: number | null;   // paquetes (envasado); null = cajas completas
   egg_type_name: string | null;
   color: 'rojo' | 'blanco' | null;
   is_packaged: boolean;
@@ -72,6 +73,7 @@ interface RawDebtDelivery {
   total_amount: number | null;
   delivery_items: {
     cajas_plasticas: number;
+    packages: number | null;
     egg_types: {
       name: string; color: 'rojo' | 'blanco' | null; is_packaged: boolean;
       packages_per_box: number | null; eggs_per_package: number | null; maples_per_box: number | null;
@@ -92,7 +94,7 @@ export function useCustomerCreditDeliveries(customerId?: string) {
         .from('deliveries')
         .select(`
           id, delivered_at, total_amount,
-          delivery_items(cajas_plasticas, egg_types(name, color, is_packaged, packages_per_box, eggs_per_package, maples_per_box))
+          delivery_items(cajas_plasticas, packages, egg_types(name, color, is_packaged, packages_per_box, eggs_per_package, maples_per_box))
         `)
         .eq('customer_id', customerId!)
         .eq('payment_method', 'credito')
@@ -105,6 +107,7 @@ export function useCustomerCreditDeliveries(customerId?: string) {
         total_amount: d.total_amount ?? 0,
         items: (d.delivery_items ?? []).map((it) => ({
           cajas_plasticas: it.cajas_plasticas,
+          packages: it.packages ?? null,
           egg_type_name: it.egg_types?.name ?? null,
           color: it.egg_types?.color ?? null,
           is_packaged: it.egg_types?.is_packaged ?? false,
