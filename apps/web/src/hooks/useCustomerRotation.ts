@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { selectWithOptional } from '../lib/safeSelect';
 import { avgVisitGap, computeSellThrough, type ProductInsight, type VisitData } from '../lib/sellthrough';
 
 export interface CustomerRotation {
@@ -21,10 +22,10 @@ interface Raw {
     expiry_date: string | null;
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
-  delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_item_lots: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
-  delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
+  delivery_returns?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_exchanges?: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
+  delivery_shelf_counts?: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
 
 /**
@@ -32,26 +33,32 @@ interface Raw {
  * lo devuelto y lo que le quedaba en cada visita (existencia contada por el
  * chofer). Analiza las visitas de los últimos `days` días.
  */
+/** Tablas que no se pudieron leer en la última consulta (migración pendiente). */
+export const rotationMissingTables: string[] = [];
+
 export function useCustomerRotation(days: number) {
   return useQuery({
     queryKey: ['customer-rotation', days],
     queryFn: async (): Promise<CustomerRotation[]> => {
       const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const { data, error } = await supabase
-        .from('deliveries')
-        .select(`
-          customer_id, delivered_at, status,
-          delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
-          delivery_returns(egg_type_id, qty, expiry_date),
-          delivery_item_lots(egg_type_id, qty, expiry_date),
-          delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date),
-          delivery_shelf_counts(egg_type_id, remaining, expiry_date)
-        `)
-        .gte('delivered_at', since)
-        .neq('status', 'cliente_ausente')
-        .order('delivered_at', { ascending: true })
-        .limit(10000);
-      if (error) throw error;
+      const { data, skipped } = await selectWithOptional(
+        `customer_id, delivered_at, status,
+        delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box))`,
+        {
+          delivery_returns: 'delivery_returns(egg_type_id, qty, expiry_date)',
+          delivery_item_lots: 'delivery_item_lots(egg_type_id, qty, expiry_date)',
+          delivery_exchanges: 'delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date)',
+          delivery_shelf_counts: 'delivery_shelf_counts(egg_type_id, remaining, expiry_date)',
+        },
+        (sel) => supabase
+          .from('deliveries')
+          .select(sel)
+          .gte('delivered_at', since)
+          .neq('status', 'cliente_ausente')
+          .order('delivered_at', { ascending: true })
+          .limit(10000),
+      );
+      rotationMissingTables.splice(0, rotationMissingTables.length, ...skipped);
 
       const byCustomer = new Map<string, VisitData[]>();
       for (const d of (data ?? []) as unknown as Raw[]) {

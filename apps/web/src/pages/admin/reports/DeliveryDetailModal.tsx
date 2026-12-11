@@ -89,8 +89,24 @@ export default function DeliveryDetailModal({ delivery, onClose }: { delivery: D
 
           {d.shelf.length > 0 && (
             <Section title="Existencia en el local (al llegar)">
-              {d.shelf.map((s, i) => (
-                <Row key={i} label={s.egg_type_name ?? '¿?'} value={`${s.remaining} paq${s.expiry_date ? ` · vence ${fmtIsoDate(s.expiry_date)}` : ''}`} />
+              {Object.values(d.shelf.reduce<Record<string, { name: string; total: number; lots: { qty: number; date: string | null }[] }>>((acc, s) => {
+                const k = s.egg_type_name ?? '¿?';
+                acc[k] ??= { name: k, total: 0, lots: [] };
+                acc[k].total += s.remaining;
+                acc[k].lots.push({ qty: s.remaining, date: s.expiry_date });
+                return acc;
+              }, {})).map((g) => (
+                <div key={g.name} className="py-1.5">
+                  <Row label={g.name} value={`${g.total} paq`} />
+                  {g.lots.some((l) => l.date) && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400 -mt-1 pb-1">
+                      {g.lots
+                        .sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999'))
+                        .map((l) => `${l.qty} paq vence ${l.date ? fmtIsoDate(l.date) : 'sin fecha'}`)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
               ))}
             </Section>
           )}

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { selectWithOptional } from '../lib/safeSelect';
 import { computeSellThrough, avgVisitGap, type VisitData, type ProductInsight } from '../lib/sellthrough';
 
 interface RawVisit {
@@ -12,10 +13,10 @@ interface RawVisit {
     expiry_date: string | null;
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
-  delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_item_lots: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
-  delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
+  delivery_returns?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_exchanges?: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
+  delivery_shelf_counts?: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
 
 export interface CustomerShelfInsight {
@@ -35,21 +36,23 @@ export function useCustomerShelfInsight(customerId?: string) {
     gcTime: 1000 * 60 * 60 * 24 * 3,
     networkMode: 'offlineFirst',
     queryFn: async (): Promise<CustomerShelfInsight> => {
-      const { data, error } = await supabase
-        .from('deliveries')
-        .select(`
-          delivered_at, status,
-          delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
-          delivery_returns(egg_type_id, qty, expiry_date),
-          delivery_item_lots(egg_type_id, qty, expiry_date),
-          delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date),
-          delivery_shelf_counts(egg_type_id, remaining, expiry_date)
-        `)
-        .eq('customer_id', customerId!)
-        .neq('status', 'cliente_ausente')
-        .order('delivered_at', { ascending: false })
-        .limit(40);
-      if (error) throw error;
+      const { data } = await selectWithOptional(
+        `delivered_at, status,
+        delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box))`,
+        {
+          delivery_returns: 'delivery_returns(egg_type_id, qty, expiry_date)',
+          delivery_item_lots: 'delivery_item_lots(egg_type_id, qty, expiry_date)',
+          delivery_exchanges: 'delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date)',
+          delivery_shelf_counts: 'delivery_shelf_counts(egg_type_id, remaining, expiry_date)',
+        },
+        (sel) => supabase
+          .from('deliveries')
+          .select(sel)
+          .eq('customer_id', customerId!)
+          .neq('status', 'cliente_ausente')
+          .order('delivered_at', { ascending: false })
+          .limit(40),
+      );
 
       const visits: VisitData[] = ((data ?? []) as unknown as RawVisit[]).map((v) => ({
         at: v.delivered_at,

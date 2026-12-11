@@ -116,6 +116,20 @@ function normalizeRow(d: MyDeliveryRow): MyDeliveryRow {
   };
 }
 
+/** Existencia agrupada por producto: total + lotes por fecha. */
+function groupShelf(rows: { egg_type_name: string | null; remaining: number; expiry_date: string | null }[]) {
+  const m = new Map<string, { name: string; total: number; lots: { qty: number; expiry_date: string | null }[] }>();
+  for (const r of rows) {
+    const name = r.egg_type_name ?? 'Categoría';
+    const g = m.get(name) ?? { name, total: 0, lots: [] };
+    g.total += r.remaining;
+    g.lots.push({ qty: r.remaining, expiry_date: r.expiry_date });
+    m.set(name, g);
+  }
+  for (const g of m.values()) g.lots.sort((a, b) => (a.expiry_date ?? '9999').localeCompare(b.expiry_date ?? '9999'));
+  return [...m.values()];
+}
+
 function fmtIsoDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split('-');
   return `${d}/${m}/${y}`;
@@ -140,18 +154,29 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                   <View style={styles.detailRow}><Text style={styles.detailLbl}>Total</Text><Text style={styles.detailVal}>{d.total_amount > 0 ? formatMoney(d.total_amount) : '—'}</Text></View>
                   <Text style={styles.detailSection}>Productos</Text>
                   {d.items.map((it) => (
-                    <View key={it.id} style={styles.detailItem}>
-                      <View style={[styles.itemDot, { backgroundColor: eggDotColor(it.egg_type_color) }]} />
-                      <Text style={styles.detailItemName} numberOfLines={1}>{it.egg_type_name ?? 'Categoría'}</Text>
-                      <Text style={styles.detailItemQty}>
-                        {it.is_packaged
-                          ? `${itemPackages(it)} paq (${it.cajas_plasticas} cp)`
-                          : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
-                        {it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
-                        {it.lots.length > 1
-                          ? ` · vence ${it.lots.map((x) => `${x.expiry_date ? fmtIsoDate(x.expiry_date) : 's/f'} (${x.qty})`).join(', ')}`
-                          : it.expiry_date ? ` · vence ${fmtIsoDate(it.expiry_date)}` : ''}
-                      </Text>
+                    <View key={it.id} style={styles.detailBlock}>
+                      <View style={styles.detailItem}>
+                        <View style={[styles.itemDot, { backgroundColor: eggDotColor(it.egg_type_color) }]} />
+                        <Text style={styles.detailItemName} numberOfLines={1}>{it.egg_type_name ?? 'Categoría'}</Text>
+                        <Text style={styles.detailItemQty}>
+                          {it.is_packaged
+                            ? `${itemPackages(it)} paq (${it.cajas_plasticas} cp)`
+                            : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
+                        </Text>
+                      </View>
+                      {(it.unit_price != null || it.line_total != null) && (
+                        <Text style={styles.detailSub}>
+                          {it.unit_price != null ? `${formatMoney(it.unit_price)} por ${priceUnitLabel(it.is_packaged)}` : 'sin precio'}
+                          {it.line_total != null ? ` · total ${formatMoney(it.line_total)}` : ''}
+                        </Text>
+                      )}
+                      {it.lots.length > 1
+                        ? it.lots.map((x, i) => (
+                          <Text key={i} style={styles.detailSub}>• {x.qty} paq vence {x.expiry_date ? fmtIsoDate(x.expiry_date) : 'sin fecha'}</Text>
+                        ))
+                        : it.is_packaged && (
+                          <Text style={styles.detailSub}>{it.expiry_date ? `Vence ${fmtIsoDate(it.expiry_date)}` : 'Sin fecha de vencimiento cargada'}</Text>
+                        )}
                     </View>
                   ))}
                   <View style={styles.detailRow}><Text style={styles.detailLbl}>Modo</Text><Text style={styles.detailVal}>{d.mode === 'cp' ? 'Deja cajas plásticas' : 'En cartones'}</Text></View>
@@ -163,8 +188,13 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
               {d.shelf.length > 0 && (
                 <>
                   <Text style={styles.detailSection}>Existencia en el local (al llegar)</Text>
-                  {d.shelf.map((sh, i) => (
-                    <View key={i} style={styles.detailRow}><Text style={styles.detailLbl}>{sh.egg_type_name ?? 'Categoría'}</Text><Text style={styles.detailVal}>{sh.remaining} paq{sh.expiry_date ? ` · vence ${fmtIsoDate(sh.expiry_date)}` : ''}</Text></View>
+                  {groupShelf(d.shelf).map((g) => (
+                    <View key={g.name} style={styles.detailBlock}>
+                      <View style={styles.detailRow}><Text style={styles.detailLbl}>{g.name}</Text><Text style={styles.detailVal}>{g.total} paq</Text></View>
+                      {g.lots.some((x) => x.expiry_date) && g.lots.map((x, i) => (
+                        <Text key={i} style={styles.detailSub}>• {x.qty} paq vence {x.expiry_date ? fmtIsoDate(x.expiry_date) : 'sin fecha'}</Text>
+                      ))}
+                    </View>
                   ))}
                 </>
               )}
@@ -645,6 +675,8 @@ const styles = StyleSheet.create({
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   detailLbl: { fontSize: 13, color: '#6b7280' },
   detailVal: { fontSize: 14, fontWeight: '700', color: '#111827' },
+  detailBlock: { gap: 2, paddingVertical: 2 },
+  detailSub: { fontSize: 12, color: '#6b7280', marginLeft: 18 },
   detailSection: { fontSize: 12, fontWeight: '800', color: '#374151', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
   detailItem: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   detailItemName: { fontSize: 13, fontWeight: '700', color: '#374151', width: 96 },

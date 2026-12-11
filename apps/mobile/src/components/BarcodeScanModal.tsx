@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import type { EggType } from '../types';
-import { useEggTypeBarcodes, useLinkBarcode } from '../hooks/useEggTypeBarcodes';
+import { useEggTypeBarcodes, useLinkBarcode, normalizeBarcode } from '../hooks/useEggTypeBarcodes';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { ddmmyyyyToIso, maskDate } from '../lib/dates';
 import { showToast } from '../lib/toastStore';
@@ -61,7 +61,7 @@ export default function BarcodeScanModal({
   visible, onClose, title, types, driverId, dateLabel = 'Vencimiento', date2Label, allowBoxes, onAdd,
 }: Props) {
   const [permission, requestPermission] = useCameraPermissions();
-  const { data: codes } = useEggTypeBarcodes();
+  const { data: codes, isError: codesError, refetch: refetchCodes } = useEggTypeBarcodes();
   const link = useLinkBarcode();
   const { isOnline } = useNetworkStatus();
 
@@ -77,6 +77,7 @@ export default function BarcodeScanModal({
   useEffect(() => {
     if (visible) {
       reset();
+      void refetchCodes();
       if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,7 +94,8 @@ export default function BarcodeScanModal({
     const raw = (res.data ?? '').trim();
     if (!raw) { locked.current = false; return; }
     Vibration.vibrate(60);
-    const { code: data, expiry } = parseGs1(raw);
+    const { code: gs1Code, expiry } = parseGs1(raw);
+    const data = normalizeBarcode(gs1Code);
     if (expiry) setDate(expiry);
     setCode(data);
     const known = codes?.[data];
@@ -116,6 +118,7 @@ export default function BarcodeScanModal({
           showToast('Código vinculado', 'success');
         } catch (e) {
           showToast(e instanceof Error ? e.message : 'No se pudo vincular el código', 'error');
+          void refetchCodes();
         }
       }
     }
@@ -185,6 +188,9 @@ export default function BarcodeScanModal({
           <ScrollView contentContainerStyle={styles.body}>
             {code ? (
               <>
+                {codesError && (
+                  <Text style={styles.warn}>⚠ No se pudo leer la lista de códigos guardados (sin señal o falta la migración en la base). Por eso se pide vincular de nuevo.</Text>
+                )}
                 <Text style={styles.msgStrong}>Código nuevo: {code}</Text>
                 <Text style={styles.msg}>¿De qué producto es? Elegilo una vez y queda guardado para la próxima.</Text>
               </>
@@ -303,6 +309,7 @@ const styles = StyleSheet.create({
   manualTxt: { color: '#fff', fontWeight: '700' },
   body: { padding: 20, gap: 10, backgroundColor: '#fff', flexGrow: 1 },
   msg: { fontSize: 14, color: '#374151' },
+  warn: { fontSize: 13, color: '#92400e', backgroundColor: '#fffbeb', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#fde68a' },
   msgStrong: { fontSize: 15, fontWeight: '800', color: '#111827' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 6 },
   chip: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 18, backgroundColor: '#f3f4f6', borderWidth: 1, borderColor: '#e5e7eb' },

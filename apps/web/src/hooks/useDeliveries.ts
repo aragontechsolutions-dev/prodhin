@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { selectWithOptional } from '../lib/safeSelect';
 import { lineTotalUnified } from '../lib/pricing';
 
 export type DeliveryStatus =
@@ -77,10 +78,10 @@ interface RawDelivery {
   total_amount: number | null;
   notes: string | null;
   delivered_at: string;
-  delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
-  delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_returns?: { egg_type_id: string; qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
+  delivery_shelf_counts?: { egg_type_id: string; remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
   delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_exchanges?: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -121,27 +122,29 @@ export function useDeliveries(filters: DeliveryFilters) {
       const fromTs = new Date(`${filters.from}T00:00:00`).toISOString();
       const toTs = new Date(`${filters.to}T23:59:59.999`).toISOString();
 
-      let query = supabase
-        .from('deliveries')
-        .select(`
-          id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, maples_recogidas, payment_method, total_amount, notes, delivered_at,
-          customers!customer_id(customer_type, first_name, last_name, business_name),
-          profiles!driver_id(full_name),
-          delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box)),
-          delivery_item_lots(egg_type_id, qty, expiry_date),
-          delivery_returns(egg_type_id, qty, expiry_date, reason, egg_types(name)),
-          delivery_shelf_counts(egg_type_id, remaining, expiry_date, egg_types(name)),
-          delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date, egg_types(name))
-        `)
-        .gte('delivered_at', fromTs)
-        .lte('delivered_at', toTs)
-        .order('delivered_at', { ascending: false })
-        .limit(5000); // evita el tope por defecto de 1000 en rangos amplios
-
-      if (filters.driverId) query = query.eq('driver_id', filters.driverId);
-
-      const { data, error } = await query;
-      if (error) throw error;
+      const { data } = await selectWithOptional(
+        `id, customer_id, driver_id, status, mode, cajas_recogidas, cajas_devueltas, maples_recogidas, payment_method, total_amount, notes, delivered_at,
+        customers!customer_id(customer_type, first_name, last_name, business_name),
+        profiles!driver_id(full_name),
+        delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box))`,
+        {
+          delivery_item_lots: 'delivery_item_lots(egg_type_id, qty, expiry_date)',
+          delivery_returns: 'delivery_returns(egg_type_id, qty, expiry_date, reason, egg_types(name))',
+          delivery_shelf_counts: 'delivery_shelf_counts(egg_type_id, remaining, expiry_date, egg_types(name))',
+          delivery_exchanges: 'delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date, egg_types(name))',
+        },
+        (sel) => {
+          let query = supabase
+            .from('deliveries')
+            .select(sel)
+            .gte('delivered_at', fromTs)
+            .lte('delivered_at', toTs)
+            .order('delivered_at', { ascending: false })
+            .limit(5000); // evita el tope por defecto de 1000 en rangos amplios
+          if (filters.driverId) query = query.eq('driver_id', filters.driverId);
+          return query;
+        },
+      );
 
       let rows: DeliveryRow[] = ((data ?? []) as unknown as RawDelivery[]).map((d) => {
         const items: DeliveryItemRow[] = (d.delivery_items ?? []).map((it) => ({

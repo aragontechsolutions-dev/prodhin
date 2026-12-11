@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { selectWithOptional } from '../lib/safeSelect';
 import type { DeliveryStatus } from '../types';
 
 export type PaymentMethod = 'efectivo' | 'credito';
@@ -56,10 +57,10 @@ interface RawDelivery {
   maples_recogidas: number | null;
   notes: string | null;
   delivered_at: string;
-  delivery_returns: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
-  delivery_shelf_counts: { remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_returns?: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
+  delivery_shelf_counts?: { remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
   delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_exchanges: { qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_exchanges?: { qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -79,15 +80,19 @@ interface RawDelivery {
   }[];
 }
 
-const SELECT = `
+const SELECT_BASE = `
   id, customer_id, status, payment_method, total_amount, mode, cajas_recogidas, cajas_devueltas, maples_recogidas, notes, delivered_at,
   customers!customer_id(customer_type, first_name, last_name, business_name, tax_id),
-  delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box)),
-  delivery_item_lots(egg_type_id, qty, expiry_date),
-  delivery_returns(qty, expiry_date, reason, egg_types(name)),
-  delivery_shelf_counts(remaining, expiry_date, egg_types(name)),
-  delivery_exchanges(qty, old_expiry_date, new_expiry_date, egg_types(name))
+  delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box))
 `;
+// Partes que dependen de migraciones nuevas: si faltan, se omiten (la lista
+// de entregas y el stock del camión siguen funcionando).
+const SELECT_OPTIONAL: Record<string, string> = {
+  delivery_item_lots: 'delivery_item_lots(egg_type_id, qty, expiry_date)',
+  delivery_returns: 'delivery_returns(qty, expiry_date, reason, egg_types(name))',
+  delivery_shelf_counts: 'delivery_shelf_counts(remaining, expiry_date, egg_types(name))',
+  delivery_exchanges: 'delivery_exchanges(qty, old_expiry_date, new_expiry_date, egg_types(name))',
+};
 
 function customerName(c: RawDelivery['customers']): string {
   if (!c) return 'Cliente eliminado';
@@ -147,13 +152,12 @@ export function useMyDeliveries(driverId: string | undefined) {
     refetchOnReconnect: 'always',
     queryFn: async (): Promise<MyDeliveryRow[]> => {
       const since = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000).toISOString();
-      const { data, error } = await supabase
+      const { data } = await selectWithOptional(SELECT_BASE, SELECT_OPTIONAL, (sel) => supabase
         .from('deliveries')
-        .select(SELECT)
+        .select(sel)
         .eq('driver_id', driverId!)
         .gte('delivered_at', since)
-        .order('delivered_at', { ascending: false });
-      if (error) throw error;
+        .order('delivered_at', { ascending: false }));
       return ((data ?? []) as unknown as RawDelivery[]).map(mapRow);
     },
   });
@@ -173,16 +177,17 @@ export function useMyDeliveriesRange(driverId: string | undefined, since: number
     networkMode: 'offlineFirst',
     refetchOnReconnect: 'always',
     queryFn: async (): Promise<MyDeliveryRow[]> => {
-      let q = supabase
-        .from('deliveries')
-        .select(SELECT)
-        .eq('driver_id', driverId!)
-        .order('delivered_at', { ascending: false })
-        .limit(3000);
-      if (since != null) q = q.gte('delivered_at', new Date(since).toISOString());
-      if (until != null) q = q.lte('delivered_at', new Date(until).toISOString());
-      const { data, error } = await q;
-      if (error) throw error;
+      const { data } = await selectWithOptional(SELECT_BASE, SELECT_OPTIONAL, (sel) => {
+        let q = supabase
+          .from('deliveries')
+          .select(sel)
+          .eq('driver_id', driverId!)
+          .order('delivered_at', { ascending: false })
+          .limit(3000);
+        if (since != null) q = q.gte('delivered_at', new Date(since).toISOString());
+        if (until != null) q = q.lte('delivered_at', new Date(until).toISOString());
+        return q;
+      });
       return ((data ?? []) as unknown as RawDelivery[]).map(mapRow);
     },
   });

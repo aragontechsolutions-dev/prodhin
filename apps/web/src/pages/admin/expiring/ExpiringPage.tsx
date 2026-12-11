@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useEggTypes } from '../../../hooks/useEggTypes';
 import { useCustomers } from '../../../hooks/useCustomers';
-import { useCustomerRotation } from '../../../hooks/useCustomerRotation';
+import { useCustomerRotation, rotationMissingTables } from '../../../hooks/useCustomerRotation';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import { fmtIsoDate } from '../reports/DeliveryDetailModal';
@@ -148,6 +148,12 @@ export default function ExpiringPage() {
           Solo vencidos o que no llegan a venderse
         </label>
       </div>
+
+      {rotationMissingTables.length > 0 && (
+        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 text-sm text-amber-800 dark:text-amber-300">
+          ⚠ Faltan tablas en la base ({rotationMissingTables.join(', ')}): corré las migraciones pendientes en Supabase. Mientras tanto los datos están incompletos.
+        </div>
+      )}
 
       {isError ? (
         <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-2xl p-5 text-sm text-red-700 dark:text-red-300">

@@ -11,8 +11,9 @@ import {
 function normalizeCode(raw: string): string {
   const s = raw.trim().replace(/[()\s]/g, '');
   const m = s.match(/^01(\d{14})/);
-  if (m) return m[1].startsWith('0') ? m[1].slice(1) : m[1];
-  return s;
+  const c = m ? m[1] : s;
+  // Sin ceros a la izquierda (EAN-13 "0123…" = UPC-A "123…"), igual que la app
+  return /^\d+$/.test(c) ? c.replace(/^0+(?=\d{6})/, '') : c;
 }
 
 export default function BarcodesModal({ eggType, onClose }: { eggType: EggType | null; onClose: () => void }) {
