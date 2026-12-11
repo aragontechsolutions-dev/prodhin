@@ -26,7 +26,7 @@ import { useMapleBalances } from '../hooks/useMapleBalances';
 import { useCustomerDebt } from '../hooks/useDebts';
 import { useCustomerPriceHistory } from '../hooks/useCustomerPriceHistory';
 import { useCustomerShelfInsight } from '../hooks/useCustomerShelfInsight';
-import { suggestedQty, lotsAtRisk } from '../lib/sellthrough';
+import { suggestedQty, lotsAtRisk, isSignificantDiff } from '../lib/sellthrough';
 import BarcodeScanModal, { type ScanResult } from '../components/BarcodeScanModal';
 import { isoToDdmmyyyy, maskDate, ddmmyyyyToIso } from '../lib/dates';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
@@ -820,6 +820,20 @@ export default function RegisterDeliveryScreen() {
                       {soldSince != null && (
                         <Text style={styles.shelfSold}>Vendió desde la última visita: {soldSince} paq</Text>
                       )}
+                      {remNow != null && ins.estimatedStockNow != null && ins.ratePerDay != null && (() => {
+                        const exp = Math.max(0, ins.estimatedStockNow - returns
+                          .filter((r) => r.egg_type_id === t.id)
+                          .reduce((a, r) => a + (parseInt(r.qty, 10) || 0), 0));
+                        const diff = remNow - exp;
+                        return isSignificantDiff(exp, remNow) ? (
+                          <Text style={styles.shelfRisk}>
+                            ⚠ Esperábamos ~{exp} paq y contaste {remNow} ({diff > 0 ? `+${diff}` : diff}). Revisá el conteo
+                            {diff > 0 ? ' (¿producto en depósito o de otra entrega?)' : ' (¿vendió más de lo normal o falta algo?)'}.
+                          </Text>
+                        ) : (
+                          <Text style={styles.shelfInfo}>Esperábamos ~{exp} paq: el conteo coincide.</Text>
+                        );
+                      })()}
                       {ins.ratePerDay != null && (
                         <Text style={styles.shelfInfo}>Vende ~{ins.ratePerDay.toFixed(1)} paq/día</Text>
                       )}

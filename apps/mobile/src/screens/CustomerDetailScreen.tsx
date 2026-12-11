@@ -10,6 +10,7 @@ import {
   Linking,
   Alert,
   Platform,
+  Share,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +25,9 @@ import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useRegisterBoxPickup } from '../hooks/useBoxPickups';
 import { useCustomerSchedules, useSetSchedule, useClearSchedule } from '../hooks/useCustomerSchedules';
 import { showToast } from '../lib/toastStore';
+import { useCustomerShelfInsight } from '../hooks/useCustomerShelfInsight';
+import { buildCustomerSummary } from '../lib/customerSummary';
+import { suggestedQty } from '../lib/sellthrough';
 import { uuidv4 } from '../lib/uuid';
 import {
   useCustomerPreferences,
@@ -64,6 +68,8 @@ export default function CustomerDetailScreen() {
   const insets = useSafeAreaInsets();
   const { isOnline } = useNetworkStatus();
   const { data: boxBalances } = useBoxBalances();
+  const { data: eggTypes } = useEggTypes();
+  const { data: shelfInsight } = useCustomerShelfInsight(c.id);
   const boxBalance = boxBalances?.[c.id] ?? 0;
 
   // Recogida de cajas sin entrega
@@ -166,6 +172,25 @@ export default function CustomerDetailScreen() {
     Linking.canOpenURL(url)
       .then((ok) => Linking.openURL(ok ? url : web))
       .catch(() => Linking.openURL(web).catch(() => Alert.alert('Error', 'No se pudo abrir WhatsApp')));
+  }
+
+  /** Resumen de mercadería para el cliente (WhatsApp o compartir). */
+  function sendSummary() {
+    const text = buildCustomerSummary({
+      customerName: getDisplayName(c),
+      products: Object.values(shelfInsight?.byType ?? {}),
+      typeName: (id) => eggTypes?.find((t) => t.id === id)?.name ?? 'Producto',
+      avgGapDays: shelfInsight?.avgGapDays ?? null,
+      suggested: (p) => suggestedQty(p.ratePerDay, shelfInsight?.avgGapDays ?? null, p.estimatedStockNow),
+    });
+    if (c.phone) {
+      const url = `whatsapp://send?phone=${waDigits()}&text=${encodeURIComponent(text)}`;
+      Linking.canOpenURL(url)
+        .then((ok) => (ok ? Linking.openURL(url) : Share.share({ message: text })))
+        .catch(() => { void Share.share({ message: text }); });
+    } else {
+      void Share.share({ message: text });
+    }
   }
 
   function whatsappCall() {
@@ -295,6 +320,11 @@ export default function CustomerDetailScreen() {
             <Text style={styles.waBtnText}>Mensaje</Text>
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity style={styles.summaryBtn} onPress={sendSummary} activeOpacity={0.85}>
+          <Text style={styles.summaryBtnText}>📤 Enviar resumen de mercadería al cliente</Text>
+          <Text style={styles.summaryBtnSub}>Lo que tiene por fecha, cuánto vende, sugerido y qué cambiar o retirar</Text>
+        </TouchableOpacity>
 
         {/* Navegación */}
         <View style={styles.navSection}>
@@ -614,6 +644,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase', letterSpacing: 0.5,
   },
   contactRow: { flexDirection: 'row', gap: 8 },
+  summaryBtn: { marginTop: 10, backgroundColor: '#ecfeff', borderWidth: 1, borderColor: '#a5f3fc', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center', gap: 2 },
+  summaryBtnText: { color: '#0e7490', fontWeight: '800', fontSize: 14 },
+  summaryBtnSub: { color: '#155e75', fontSize: 11, textAlign: 'center' },
   contactBtn: { flex: 1, borderRadius: 12, paddingVertical: 12, alignItems: 'center', gap: 4, borderWidth: 1 },
   contactEmoji: { fontSize: 20 },
   callBtn2: { backgroundColor: '#dcfce7', borderColor: '#bbf7d0' },

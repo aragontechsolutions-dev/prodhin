@@ -6,6 +6,8 @@ import { suggestedQty, type ProductInsight } from '../../../lib/sellthrough';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import { fmtIsoDate } from '../reports/DeliveryDetailModal';
+import CustomerSummaryModal from './CustomerSummaryModal';
+import { buildCustomerSummary } from '../../../lib/customerSummary';
 
 function fmtDate(iso: string | null): string {
   if (!iso) return '—';
@@ -27,6 +29,11 @@ interface FlatRow {
   suggested: number | null;
 }
 
+function lastCheck(p: ProductInsight) {
+  const c = p.countChecks ?? [];
+  return c.length ? c[c.length - 1] : null;
+}
+
 const card = 'bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden';
 
 export default function RotationPage() {
@@ -34,11 +41,13 @@ export default function RotationPage() {
   const [customerQuery, setCustomerQuery] = useState('');
   const [eggTypeId, setEggTypeId] = useState('');
   const [onlyRisk, setOnlyRisk] = useState(false);
+  const [onlyDiff, setOnlyDiff] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
   const { data: eggTypes } = useEggTypes();
   const { data: customers } = useCustomers();
   const { data, isLoading, isError, error } = useCustomerRotation(Number(days));
+  const [summaryFor, setSummaryFor] = useState<string | null>(null);
 
   const typeInfo = useMemo(() => {
     const m = new Map<string, { name: string; ppb: number | null }>();
@@ -92,10 +101,11 @@ export default function RotationPage() {
   const rows = useMemo(() => allRows
     .filter((r) => (!matchCustomerIds || matchCustomerIds.has(r.customer_id))
       && (!eggTypeId || r.p.egg_type_id === eggTypeId)
-      && (!onlyRisk || r.p.expiryRisk))
+      && (!onlyRisk || r.p.expiryRisk)
+      && (!onlyDiff || !!lastCheck(r.p)?.significant))
     .sort((a, b) => Number(b.p.expiryRisk) - Number(a.p.expiryRisk)
       || a.customer.localeCompare(b.customer) || a.product.localeCompare(b.product)),
-  [allRows, matchCustomerIds, eggTypeId, onlyRisk]);
+  [allRows, matchCustomerIds, eggTypeId, onlyRisk, onlyDiff]);
 
   // Productos que más se mueven (suma de ventas por semana entre clientes medidos)
   const topProducts = useMemo(() => {
@@ -117,6 +127,22 @@ export default function RotationPage() {
   }), [rows]);
 
   const packaged = (eggTypes ?? []).filter((t) => t.is_packaged);
+
+  // Resumen para enviarle al cliente seleccionado
+  const summary = useMemo(() => {
+    if (!summaryFor) return null;
+    const c = (data ?? []).find((x) => x.customer_id === summaryFor);
+    const cust = (customers ?? []).find((x) => x.id === summaryFor);
+    const name = customerName.get(summaryFor) ?? 'Cliente';
+    const text = buildCustomerSummary({
+      customerName: name,
+      products: c?.products ?? [],
+      typeName: (id) => typeInfo.get(id)?.name ?? 'Producto',
+      avgGapDays: c?.avgGapDays ?? null,
+      suggested: (p) => suggestedQty(p.ratePerDay, c?.avgGapDays ?? null, p.estimatedStockNow),
+    });
+    return { name, phone: cust?.phone ?? null, text };
+  }, [summaryFor, data, customers, customerName, typeInfo]);
   const maxTop = topProducts[0]?.perWeek || 1;
 
   return (
@@ -129,7 +155,7 @@ export default function RotationPage() {
         </p>
       </div>
 
-      <div className="bg-white dark:bg-gray-900 rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+      <div className="bg-white dark:bg-gray-900 rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <Select label="Analizar últimos" value={days} onChange={(e) => setDays(e.target.value)}
           options={[{ value: '30', label: '30 días' }, { value: '60', label: '60 días' }, { value: '90', label: '90 días' }, { value: '180', label: '180 días' }]} />
         <Select label="Producto" value={eggTypeId} onChange={(e) => setEggTypeId(e.target.value)} placeholder="Todos"
@@ -138,6 +164,10 @@ export default function RotationPage() {
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 pb-2">
           <input type="checkbox" checked={onlyRisk} onChange={(e) => setOnlyRisk(e.target.checked)} className="rounded" />
           Sólo con riesgo de vencimiento
+        </label>
+        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 pb-2">
+          <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} className="rounded" />
+          Sólo con descuadre en el último conteo
         </label>
       </div>
 
@@ -228,7 +258,17 @@ export default function RotationPage() {
                         <Fragment key={r.key}>
                           <tr onClick={() => setOpen(isOpen ? null : r.key)}
                             className={`cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 ${r.p.expiryRisk ? 'bg-rose-50/50 dark:bg-rose-900/10' : ''}`}>
-                            <td className="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{r.customer}</td>
+                            <td className="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">
+                              {r.customer}
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setSummaryFor(r.customer_id); }}
+                                className="block text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline mt-0.5"
+                                title="Resumen para enviarle al cliente"
+                              >
+                                📤 Resumen para el cliente
+                              </button>
+                            </td>
                             <td className="px-4 py-3 text-gray-700 dark:text-gray-300">{r.product}</td>
                             <td className="px-4 py-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
                               {r.p.lastDeliveredAt ? `${fmtDate(r.p.lastDeliveredAt)} · ${r.p.lastDelivered} paq` : '—'}
@@ -236,6 +276,11 @@ export default function RotationPage() {
                             </td>
                             <td className="px-4 py-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
                               {r.p.lastCountAt ? `${fmtDate(r.p.lastCountAt)} · quedaban ${r.p.lastRemaining}` : 'Sin conteo'}
+                              {lastCheck(r.p)?.significant && (
+                                <span className="block text-xs font-semibold text-orange-600 dark:text-orange-400" title="Lo contado no coincide con lo que debería haber según lo registrado y la rotación">
+                                  ⚠ descuadre: esperado {lastCheck(r.p)!.expected}, contado {lastCheck(r.p)!.counted} ({lastCheck(r.p)!.diff > 0 ? '+' : ''}{lastCheck(r.p)!.diff})
+                                </span>
+                              )}
                               {r.p.lots.some((l) => l.expiry_date) && (
                                 <span className="block text-xs text-gray-500 dark:text-gray-400">
                                   {r.p.lots.map((l) => `${l.qty} (${l.expiry_date ? fmtIsoDate(l.expiry_date) : 's/f'})`).join(' · ')}
@@ -282,6 +327,16 @@ export default function RotationPage() {
                                     </span>
                                   ))}
                                 </p>
+                                {(r.p.countChecks ?? []).length > 0 && (
+                                  <p className="mb-2">
+                                    Control de conteos (esperado → contado):{' '}
+                                    {(r.p.countChecks ?? []).slice(-5).map((c) => (
+                                      <span key={c.at} className={`mr-3 ${c.significant ? 'text-orange-600 dark:text-orange-400 font-semibold' : ''}`}>
+                                        {fmtDate(c.at)}: {c.expected} → {c.counted}
+                                      </span>
+                                    ))}
+                                  </p>
+                                )}
                                 {r.p.intervals.length === 0 ? (
                                   <p className="text-gray-400">Todavía no hay intervalos medidos (falta un conteo de existencia posterior a una entrega).</p>
                                 ) : (
@@ -321,6 +376,13 @@ export default function RotationPage() {
           </div>
         </>
       )}
+      <CustomerSummaryModal
+        open={summary !== null}
+        onClose={() => setSummaryFor(null)}
+        customerName={summary?.name ?? ''}
+        phone={summary?.phone ?? null}
+        text={summary?.text ?? ''}
+      />
     </div>
   );
 }

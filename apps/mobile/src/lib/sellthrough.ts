@@ -42,6 +42,24 @@ export interface ProjectedLot {
   daysToExpiry: number | null;
 }
 
+/**
+ * Control de un conteo: lo que el sistema esperaba encontrar (por lo
+ * registrado y la rotación) contra lo que el chofer contó.
+ */
+export interface CountCheck {
+  at: string;
+  expected: number;     // paquetes que debería haber según lo registrado
+  counted: number;      // paquetes contados
+  diff: number;         // contado − esperado (negativo: faltan; positivo: sobran)
+  significant: boolean; // la diferencia es grande (≥ 6 paq y ≥ 25 %)
+}
+
+/** ¿Una diferencia entre esperado y contado amerita revisar? */
+export function isSignificantDiff(expected: number, counted: number): boolean {
+  const diff = Math.abs(counted - expected);
+  return diff >= 6 && diff >= 0.25 * Math.max(expected, 1);
+}
+
 export interface ProductInsight {
   egg_type_id: string;
   lastCountAt: string | null;       // última visita con conteo
@@ -70,6 +88,8 @@ export interface ProductInsight {
   projectedLots: ProjectedLot[];
   projectionBase: 'conteo' | 'entregas' | null;
   expiredQty: number;               // paquetes estimados ya vencidos en el local
+  /** Conteos comparados con lo esperado (el último al final). */
+  countChecks: CountCheck[];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -305,11 +325,19 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
       if (lastT != null && ratePerDay && ratePerDay > 0 && tm > lastT) consumeFifo(proj, ratePerDay * ((tm - lastT) / DAY), lastT);
       lastT = tm;
     };
+    const countChecks: CountCheck[] = [];
     for (const v of visits) {
       const tv = new Date(v.at).getTime();
       consumeUntil(tv);
       const vl = lotsOf(v);
       if (vl) {
+        // Antes de reemplazar: ¿coincide lo contado con lo esperado?
+        if (projectionBase != null && ratePerDay != null) {
+          const returnedNow = v.returned.filter((r) => r.egg_type_id === t).reduce((a, r) => a + r.qty, 0);
+          const expected = Math.max(0, Math.round(proj.reduce((a, l) => a + l.qty, 0) - returnedNow));
+          const counted = vl.reduce((a, l) => a + l.qty, 0);
+          countChecks.push({ at: v.at, expected, counted, diff: counted - expected, significant: isSignificantDiff(expected, counted) });
+        }
         // El conteo es la verdad: reemplaza lo estimado (ya sin lo devuelto)
         proj = vl.map((l) => ({ ...l }));
         projectionBase = 'conteo';
@@ -360,7 +388,7 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
       totalDelivered, totalReturned, soldTotal, daysMeasured, ratePerDay,
       stockAfterLastVisit, estimatedStockNow, daysToSellStock, atRiskQty, expiryRisk,
       unregisteredStock, intervals,
-      projectedLots, projectionBase, expiredQty,
+      projectedLots, projectionBase, expiredQty, countChecks,
     });
   }
 
