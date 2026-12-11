@@ -71,7 +71,9 @@ export default function DeliveryDetailModal({ delivery, onClose }: { delivery: D
                         : `${formatCajonesFor(it.cajas_plasticas, false)} cajones (${it.cajas_plasticas} cp)`}
                       {it.is_packaged && ` · ${it.cajas_plasticas} cp`}
                       {it.unit_price != null && ` · ${formatMoney(it.unit_price)} c/u`}
-                      {it.expiry_date && <span className="text-amber-700 dark:text-amber-400"> · vence {fmtIsoDate(it.expiry_date)}</span>}
+                      {it.lots.length > 1
+                        ? <span className="text-amber-700 dark:text-amber-400"> · vence {it.lots.map((x) => `${x.expiry_date ? fmtIsoDate(x.expiry_date) : 's/f'} (${x.qty} paq)`).join(', ')}</span>
+                        : it.expiry_date && <span className="text-amber-700 dark:text-amber-400"> · vence {fmtIsoDate(it.expiry_date)}</span>}
                     </p>
                   </div>
                 );

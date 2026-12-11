@@ -6,6 +6,7 @@ export interface TruckLoadRow {
   egg_type_id: string;
   cajas_plasticas: number;
   created_at: string;
+  expiry_date?: string | null;   // vencimiento de lo cargado (envasados, opcional)
 }
 export interface TruckCountRow {
   id: string;

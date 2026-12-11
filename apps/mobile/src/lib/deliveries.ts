@@ -18,6 +18,13 @@ export interface ShelfCountInput {
   expiry_date?: string | null; // lote: vencimiento de esos paquetes (YYYY-MM-DD). Varias filas por producto.
 }
 
+/** Desglose por fecha de lo entregado de un producto (cuando hay más de una fecha). */
+export interface DeliveryItemLotInput {
+  egg_type_id: string;
+  qty: number;                 // paquetes con esa fecha
+  expiry_date?: string | null; // YYYY-MM-DD
+}
+
 /** Cambio "pelo a pelo": N paquetes por vencer ↔ N del mismo tipo con fecha más lejana. */
 export interface DeliveryExchangeInput {
   egg_type_id: string;
@@ -54,6 +61,7 @@ export interface CreateDeliveryInput {
   returns?: DeliveryReturnInput[]; // devoluciones de envasado (vencidos/merma)
   shelf?: ShelfCountInput[];       // existencia en el local al llegar (por lote)
   exchanges?: DeliveryExchangeInput[]; // cambios pelo a pelo
+  itemLots?: DeliveryItemLotInput[];   // desglose por fecha de lo entregado
 }
 
 export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
@@ -81,7 +89,7 @@ function safeDate(v: string | null | undefined): string | null {
  * entrega, de modo que reintentar deja el mismo estado final.
  */
 export async function createDelivery(input: CreateDeliveryInput): Promise<void> {
-  const { items, returns, shelf, exchanges, ...header } = input;
+  const { items, returns, shelf, exchanges, itemLots, ...header } = input;
 
   const { error: dErr } = await supabase
     .from('deliveries')
@@ -154,6 +162,18 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
   if (shelfRows.length > 0) {
     const { error: sErr } = await supabase.from('delivery_shelf_counts').insert(shelfRows);
     if (sErr) throw sErr;
+  }
+
+  // Desglose por fecha de lo entregado (idempotente). Solo si hay: así las
+  // entregas con una sola fecha no dependen de la tabla nueva.
+  const lotRows = (itemLots ?? [])
+    .filter((l) => l.egg_type_id && l.qty > 0)
+    .map((l) => ({ delivery_id: header.id, egg_type_id: l.egg_type_id, qty: l.qty, expiry_date: safeDate(l.expiry_date) }));
+  if (lotRows.length > 0) {
+    const { error: ilDel } = await supabase.from('delivery_item_lots').delete().eq('delivery_id', header.id);
+    if (ilDel) throw ilDel;
+    const { error: ilErr } = await supabase.from('delivery_item_lots').insert(lotRows);
+    if (ilErr) throw ilErr;
   }
 
   // Cambios pelo a pelo (idempotente: borrar y re-insertar). Solo si hay:

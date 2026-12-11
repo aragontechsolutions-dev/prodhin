@@ -29,6 +29,7 @@ export interface DeliveryItemRow {
   line_total: number | null;
   packages: number | null;
   expiry_date: string | null;
+  lots: { qty: number; expiry_date: string | null }[]; // desglose si hubo varias fechas
 }
 
 export interface DeliveryRow {
@@ -78,6 +79,7 @@ interface RawDelivery {
   delivered_at: string;
   delivery_returns: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
   delivery_shelf_counts: { remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
   delivery_exchanges: { qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
@@ -126,6 +128,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           customers!customer_id(customer_type, first_name, last_name, business_name),
           profiles!driver_id(full_name),
           delivery_items(id, cajas_plasticas, egg_type_id, unit_price, line_total, packages, expiry_date, egg_types(name, color, is_packaged, packages_per_box)),
+          delivery_item_lots(egg_type_id, qty, expiry_date),
           delivery_returns(qty, expiry_date, reason, egg_types(name)),
           delivery_shelf_counts(remaining, expiry_date, egg_types(name)),
           delivery_exchanges(qty, old_expiry_date, new_expiry_date, egg_types(name))
@@ -153,6 +156,7 @@ export function useDeliveries(filters: DeliveryFilters) {
           line_total: it.line_total ?? null,
           packages: it.packages ?? null,
           expiry_date: it.expiry_date ?? null,
+          lots: (d.delivery_item_lots ?? []).filter((l) => l.egg_type_id === it.egg_type_id).map((l) => ({ qty: l.qty, expiry_date: l.expiry_date })),
         }));
         return {
           id: d.id,

@@ -22,6 +22,7 @@ interface Raw {
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
   delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_item_lots: { egg_type_id: string; qty: number; expiry_date: string | null }[];
   delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
   delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
@@ -42,6 +43,7 @@ export function useCustomerRotation(days: number) {
           customer_id, delivered_at, status,
           delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
           delivery_returns(egg_type_id, qty, expiry_date),
+          delivery_item_lots(egg_type_id, qty, expiry_date),
           delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date),
           delivery_shelf_counts(egg_type_id, remaining, expiry_date)
         `)
@@ -56,11 +58,16 @@ export function useCustomerRotation(days: number) {
         const delivered = d.status === 'entregado'
           ? (d.delivery_items ?? [])
             .filter((it) => it.egg_types?.is_packaged)
-            .map((it) => ({
-              egg_type_id: it.egg_type_id,
-              qty: it.packages ?? it.cajas_plasticas * (it.egg_types?.packages_per_box ?? 0),
-              expiry_date: it.expiry_date,
-            }))
+            .flatMap((it) => {
+              // Si se entregó con varias fechas, se usa el desglose por fecha
+              const lots = (d.delivery_item_lots ?? []).filter((l) => l.egg_type_id === it.egg_type_id);
+              if (lots.length > 0) return lots.map((l) => ({ egg_type_id: l.egg_type_id, qty: l.qty, expiry_date: l.expiry_date }));
+              return [{
+                egg_type_id: it.egg_type_id,
+                qty: it.packages ?? it.cajas_plasticas * (it.egg_types?.packages_per_box ?? 0),
+                expiry_date: it.expiry_date,
+              }];
+            })
           : [];
         const v: VisitData = {
           at: d.delivered_at,

@@ -23,7 +23,7 @@ export function useTruckLoads(driverId: string | undefined) {
       const since = new Date(Date.now() - SINCE_DAYS * 24 * 60 * 60 * 1000).toISOString();
       const { data, error } = await supabase
         .from('truck_loads')
-        .select('id, egg_type_id, cajas_plasticas, created_at')
+        .select('id, egg_type_id, cajas_plasticas, created_at, expiry_date')
         .eq('driver_id', driverId!)
         .gte('created_at', since)
         .order('created_at', { ascending: false });

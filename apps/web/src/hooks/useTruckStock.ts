@@ -29,7 +29,7 @@ export function useRegisterLoad() {
     mutationFn: async (input: {
       driver_id: string;
       note?: string | null;
-      items: { egg_type_id: string; cajas_plasticas: number }[];
+      items: { egg_type_id: string; cajas_plasticas: number; expiry_date?: string | null }[];
     }) => {
       const created_at = new Date().toISOString();
       const rows = input.items
@@ -38,6 +38,7 @@ export function useRegisterLoad() {
           driver_id: input.driver_id,
           egg_type_id: it.egg_type_id,
           cajas_plasticas: it.cajas_plasticas,
+          ...(it.expiry_date ? { expiry_date: it.expiry_date } : {}),
           note: input.note ?? null,
           created_at,
         }));

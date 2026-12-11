@@ -80,5 +80,6 @@ export const TABLE_LABELS: Record<string, string> = {
   delivery_returns: 'Devoluciones de envasado',
   delivery_shelf_counts: 'Existencia en el local',
   delivery_exchanges: 'Cambios pelo a pelo',
+  delivery_item_lots: 'Fechas de lo entregado',
   egg_type_barcodes: 'Códigos de barra',
 };

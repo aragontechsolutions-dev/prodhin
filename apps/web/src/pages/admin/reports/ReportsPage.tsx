@@ -63,7 +63,10 @@ function itemsSummary(row: DeliveryRow): string {
     .map((it) => {
       if (it.is_packaged) {
         const pkgs = it.packages != null ? it.packages : it.cajas_plasticas * (it.packages_per_box ?? 0);
-        return `${it.egg_type_name ?? '¿?'} (${pkgs} paq${it.expiry_date ? `, vence ${fmtIsoDate(it.expiry_date)}` : ''})`;
+        const venc = it.lots.length > 1
+          ? `, vence ${it.lots.map((x) => `${x.expiry_date ? fmtIsoDate(x.expiry_date) : 's/f'}: ${x.qty}`).join(' / ')}`
+          : it.expiry_date ? `, vence ${fmtIsoDate(it.expiry_date)}` : '';
+        return `${it.egg_type_name ?? '¿?'} (${pkgs} paq${venc})`;
       }
       return `${it.egg_type_name ?? '¿?'} (${formatCajonesFor(it.cajas_plasticas, false)} cj)`;
     })

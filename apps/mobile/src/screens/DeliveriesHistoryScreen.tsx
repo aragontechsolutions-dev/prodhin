@@ -108,7 +108,7 @@ function itemPackages(it: { packages: number | null; cajas_plasticas: number; pa
 function normalizeRow(d: MyDeliveryRow): MyDeliveryRow {
   return {
     ...d,
-    items: (d.items ?? []).map((it) => ({ ...it, expiry_date: it.expiry_date ?? null })),
+    items: (d.items ?? []).map((it) => ({ ...it, expiry_date: it.expiry_date ?? null, lots: it.lots ?? [] })),
     returns: d.returns ?? [],
     shelf: (d.shelf ?? []).map((sh) => ({ ...sh, expiry_date: sh.expiry_date ?? null })),
     exchanges: d.exchanges ?? [],
@@ -148,7 +148,9 @@ function DeliveryDetailModal({ detail: d, onClose }: { detail: MyDeliveryRow | n
                           ? `${itemPackages(it)} paq (${it.cajas_plasticas} cp)`
                           : `${it.cajas_plasticas} cp · ${formatCajonesFor(it.cajas_plasticas, false)} cj`}
                         {it.unit_price != null ? ` · ${formatMoney(it.unit_price)}/${priceUnitLabel(it.is_packaged)}` : ''}{it.line_total != null ? ` · ${formatMoney(it.line_total)}` : ''}
-                        {it.expiry_date ? ` · vence ${fmtIsoDate(it.expiry_date)}` : ''}
+                        {it.lots.length > 1
+                          ? ` · vence ${it.lots.map((x) => `${x.expiry_date ? fmtIsoDate(x.expiry_date) : 's/f'} (${x.qty})`).join(', ')}`
+                          : it.expiry_date ? ` · vence ${fmtIsoDate(it.expiry_date)}` : ''}
                       </Text>
                     </View>
                   ))}

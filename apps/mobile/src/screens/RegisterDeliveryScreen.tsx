@@ -54,6 +54,9 @@ interface SaveItem {
 }
 
 interface ShelfLotRow { id: string; qty: string; vence: string }
+/** Línea de entrega: cajas + sueltos + precio; `vence` es la fecha principal y
+ *  `lots` son otras fechas del mismo producto (paquetes con otro vencimiento). */
+interface DeliveryLine { egg_type_id: string; cajas: number; sueltos: string; precio: string; vence: string; lots: ShelfLotRow[] }
 interface ExchangeRow { id: string; egg_type_id: string; qty: string; oldExp: string; newExp: string }
 type ScanTarget = 'entrega' | 'devolucion' | 'cambio' | 'existencia';
 
@@ -97,7 +100,7 @@ export default function RegisterDeliveryScreen() {
 
   const [status, setStatus] = useState<DeliveryStatus>('entregado');
   // Una línea por tipo: cajas enteras + (envasado) paquetes sueltos extra + precio
-  const [lines, setLines] = useState<{ egg_type_id: string; cajas: number; sueltos: string; precio: string; vence: string }[]>([]);
+  const [lines, setLines] = useState<DeliveryLine[]>([]);
   const [payment, setPayment] = useState<PaymentMethod>('efectivo');
   const [mode, setMode] = useState<DeliveryMode>('cp');
   const [cajasRecogidas, setCajasRecogidas] = useState(0);
@@ -162,7 +165,7 @@ export default function RegisterDeliveryScreen() {
     if (inited.current) return;
     if (!eggTypes || preferences === undefined) return;
     inited.current = true;
-    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, sueltos: '', precio: suggestedPriceFor(primaryPrefId), vence: '' }]);
+    if (primaryPrefId) setLines([{ egg_type_id: primaryPrefId, cajas: 2, sueltos: '', precio: suggestedPriceFor(primaryPrefId), vence: loadDateFor(primaryPrefId), lots: [] }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eggTypes, preferences, primaryPrefId]);
 
@@ -174,6 +177,14 @@ export default function RegisterDeliveryScreen() {
       ? { ...l, precio: String(priceHints[l.egg_type_id].suggested) }
       : l)));
   }, [priceHints]);
+
+  // Cuando llegan las cargas del camión, sugerir su vencimiento en las líneas
+  // envasadas que todavía no tienen fecha (sin pisar lo escrito).
+  useEffect(() => {
+    if (!truckLoads) return;
+    setLines((prev) => prev.map((l) => (l.vence === '' ? { ...l, vence: loadDateFor(l.egg_type_id) } : l)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [truckLoads, eggTypes]);
 
   const selectedIds = new Set(lines.map((l) => l.egg_type_id));
   const totalCajas = lines.reduce((s, l) => s + (l.cajas || 0), 0);
@@ -195,7 +206,7 @@ export default function RegisterDeliveryScreen() {
     setLines((prev) =>
       prev.some((l) => l.egg_type_id === id)
         ? prev.filter((l) => l.egg_type_id !== id)
-        : [...prev, { egg_type_id: id, cajas: 2, sueltos: '', precio: suggestedPriceFor(id), vence: '' }],
+        : [...prev, { egg_type_id: id, cajas: 2, sueltos: '', precio: suggestedPriceFor(id), vence: loadDateFor(id), lots: [] }],
     );
   }
 
@@ -256,6 +267,45 @@ export default function RegisterDeliveryScreen() {
       return [...p.slice(0, idx + 1), copy, ...p.slice(idx + 1)];
     });
   }
+  /**
+   * Vencimiento sugerido: el de la última carga del camión de ese producto
+   * (si el admin lo indicó). El chofer lo puede cambiar.
+   */
+  function loadDateFor(typeId: string): string {
+    if (!typeById(typeId)?.is_packaged) return '';
+    const withDate = (truckLoads ?? [])
+      .filter((l) => l.egg_type_id === typeId && l.expiry_date)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return withDate[0]?.expiry_date ? isoToDdmmyyyy(withDate[0].expiry_date) : '';
+  }
+
+  // ── Otras fechas dentro de una línea de entrega ──
+  function addLineLot(typeId: string, init?: Partial<ShelfLotRow>) {
+    setLines((prev) => prev.map((l) => (l.egg_type_id === typeId
+      ? { ...l, lots: [...l.lots, { id: uuidv4(), qty: '', vence: '', ...init }] }
+      : l)));
+  }
+  function setLineLot(typeId: string, lotId: string, patch: Partial<ShelfLotRow>) {
+    setLines((prev) => prev.map((l) => (l.egg_type_id === typeId
+      ? { ...l, lots: l.lots.map((x) => (x.id === lotId ? { ...x, ...patch } : x)) }
+      : l)));
+  }
+  function removeLineLot(typeId: string, lotId: string) {
+    setLines((prev) => prev.map((l) => (l.egg_type_id === typeId ? { ...l, lots: l.lots.filter((x) => x.id !== lotId) } : l)));
+  }
+  /** Fecha más próxima de la línea (principal u otras con cantidad). */
+  function nearestDate(l: DeliveryLine): string | null {
+    const dates = [toIsoDate(l.vence), ...l.lots.filter((x) => (parseInt(x.qty, 10) || 0) > 0).map((x) => toIsoDate(x.vence))]
+      .filter((d): d is string => !!d)
+      .sort();
+    return dates[0] ?? null;
+  }
+  /** Paquetes de la línea con otras fechas, y los que quedan con la fecha principal. */
+  function lineLotSplit(l: DeliveryLine): { extra: number; main: number } {
+    const extra = l.lots.reduce((a, x) => a + (parseInt(x.qty, 10) || 0), 0);
+    return { extra, main: linePackages(l) - extra };
+  }
+
   function setVence(id: string, value: string) {
     const clean = value.replace(/[^0-9/]/g, '');
     setLines((prev) => prev.map((l) => (l.egg_type_id === id ? { ...l, vence: clean } : l)));
@@ -315,18 +365,22 @@ export default function RegisterDeliveryScreen() {
         const cajas = ppb > 0 ? Math.floor(total / ppb) : 0;
         const sueltos = ppb > 0 ? total % ppb : total;
         let vence = cur?.vence ?? '';
+        let lots = cur?.lots ?? [];
         if (venc) {
-          if (!vence) vence = venc;
+          if (!vence || !cur) vence = venc;
           else if (vence !== venc) {
-            // Distintas fechas en la misma entrega: se guarda la más próxima
-            const a = toIsoDate(vence), b = toIsoDate(venc);
-            if (a && b && b < a) vence = venc;
-            showToast(`${t?.name ?? 'Producto'}: fechas distintas, se guarda la más próxima (${vence})`, 'info');
+            // Otra fecha del mismo producto: se suma como lote aparte
+            const same = lots.find((x) => x.vence === venc);
+            lots = same
+              ? lots.map((x) => (x.id === same.id ? { ...x, qty: String((parseInt(x.qty, 10) || 0) + r.qty) } : x))
+              : [...lots, { id: uuidv4(), qty: String(r.qty), vence: venc }];
           }
+        } else if (!cur) {
+          vence = loadDateFor(r.egg_type_id);
         }
-        const line = {
+        const line: DeliveryLine = {
           egg_type_id: r.egg_type_id, cajas, sueltos: sueltos ? String(sueltos) : '',
-          precio: cur?.precio ?? suggestedPriceFor(r.egg_type_id), vence,
+          precio: cur?.precio ?? suggestedPriceFor(r.egg_type_id), vence, lots,
         };
         return cur ? prev.map((l) => (l.egg_type_id === r.egg_type_id ? line : l)) : [...prev, line];
       });
@@ -351,7 +405,10 @@ export default function RegisterDeliveryScreen() {
   function invalidDates(): string[] {
     const bad: string[] = [];
     const check = (v: string, label: string) => { if (v.trim() !== '' && !toIsoDate(v)) bad.push(`${label}: "${v}"`); };
-    if (isDelivered) lines.forEach((l) => check(l.vence, `Vencimiento de ${typeById(l.egg_type_id)?.name ?? 'producto'}`));
+    if (isDelivered) lines.forEach((l) => {
+      check(l.vence, `Vencimiento de ${typeById(l.egg_type_id)?.name ?? 'producto'}`);
+      l.lots.forEach((x) => check(x.vence, `Otra fecha de ${typeById(l.egg_type_id)?.name ?? 'producto'}`));
+    });
     if (canCount) {
       returns.forEach((r) => check(r.expiry, `Devolución de ${typeById(r.egg_type_id)?.name ?? 'producto'}`));
       exchanges.forEach((x) => {
@@ -363,11 +420,27 @@ export default function RegisterDeliveryScreen() {
     return bad;
   }
 
-  async function onSave() {
+  async function onSave(skipCountCheck = false) {
     try {
       if (!profile) {
         Alert.alert('Sin perfil', 'No se pudo leer tu perfil. Abrí la app una vez con conexión y volvé a intentar.');
         return;
+      }
+      // Recordatorio: sin contar la existencia no se puede medir cuánto vende
+      // el local ni seguir los vencimientos.
+      if (!skipCountCheck && canCount) {
+        const missing = shelfTypes.filter((t) => shelfTotal(t.id) == null);
+        if (missing.length > 0) {
+          Alert.alert(
+            'Falta contar la existencia',
+            `No contaste cuántos paquetes le quedan de: ${missing.map((t) => t.name).join(', ')}.\n\nSin el conteo no se puede saber cuánto vende ni qué se le va a vencer. Si no tiene, poné 0.`,
+            [
+              { text: 'Contar ahora', style: 'cancel' },
+              { text: 'Guardar sin contar', onPress: () => { void onSave(true); } },
+            ],
+          );
+          return;
+        }
       }
       await onSaveInner();
     } catch (err) {
@@ -382,6 +455,13 @@ export default function RegisterDeliveryScreen() {
     if (bad.length > 0) {
       Alert.alert('Fecha inválida', `Revisá estas fechas (formato DD/MM/AAAA, fecha real):\n\n${bad.join('\n')}`);
       return;
+    }
+    if (isDelivered) {
+      const over = lines.filter((l) => l.lots.length > 0 && lineLotSplit(l).main < 0);
+      if (over.length > 0) {
+        Alert.alert('Revisá las fechas', over.map((l) => `${typeById(l.egg_type_id)?.name ?? 'Producto'}: las otras fechas suman ${lineLotSplit(l).extra} paq y entregás ${linePackages(l)}.`).join('\n'));
+        return;
+      }
     }
 
     // Bloqueo: no se puede registrar entregas si hay una carga del día sin
@@ -439,7 +519,7 @@ export default function RegisterDeliveryScreen() {
         packages: pkgs,
         unit_price: Number.isFinite(price) && price > 0 ? price : null,
         line_total: t ? lineTotalUnified(isPkg, l.cajas, pkgs, t.packages_per_box, price) : null,
-        expiry_date: isPkg ? toIsoDate(l.vence) : null,
+        expiry_date: isPkg ? nearestDate(l) : null,
       };
     });
 
@@ -535,6 +615,20 @@ export default function RegisterDeliveryScreen() {
           ? Object.entries(shelf).flatMap(([egg_type_id, lots]) => lots
               .filter((l) => l.qty !== '')
               .map((l) => ({ egg_type_id, remaining: parseInt(l.qty, 10) || 0, expiry_date: toIsoDate(l.vence) })))
+          : [],
+        // Desglose por fecha (solo productos entregados con más de una fecha)
+        itemLots: isDelivered
+          ? lines
+              .filter((l) => typeById(l.egg_type_id)?.is_packaged && l.lots.some((x) => (parseInt(x.qty, 10) || 0) > 0))
+              .flatMap((l) => {
+                const { main } = lineLotSplit(l);
+                return [
+                  ...(main > 0 ? [{ egg_type_id: l.egg_type_id, qty: main, expiry_date: toIsoDate(l.vence) }] : []),
+                  ...l.lots
+                    .filter((x) => (parseInt(x.qty, 10) || 0) > 0)
+                    .map((x) => ({ egg_type_id: l.egg_type_id, qty: parseInt(x.qty, 10) || 0, expiry_date: toIsoDate(x.vence) })),
+                ];
+              })
           : [],
         exchanges: canCount
           ? exchanges
@@ -867,7 +961,9 @@ export default function RegisterDeliveryScreen() {
                       )}
                       {isPkg && (
                         <View style={styles.sueltosRow}>
-                          <Text style={styles.sueltosLbl}>Vencimiento de lo que entregás</Text>
+                          <Text style={styles.sueltosLbl}>
+                            Vencimiento de lo que entregás{l.lots.length > 0 ? ` (${lineLotSplit(l).main} paq)` : ''}
+                          </Text>
                           <TextInput
                             style={styles.venceInput}
                             value={l.vence}
@@ -878,6 +974,37 @@ export default function RegisterDeliveryScreen() {
                             maxLength={10}
                           />
                         </View>
+                      )}
+                      {isPkg && l.lots.map((x) => (
+                        <View key={x.id} style={styles.lotRow}>
+                          <TextInput
+                            style={styles.shelfInput}
+                            value={x.qty}
+                            onChangeText={(v) => setLineLot(l.egg_type_id, x.id, { qty: v.replace(/[^0-9]/g, '') })}
+                            keyboardType="number-pad"
+                            placeholder="paq"
+                            placeholderTextColor="#9ca3af"
+                            maxLength={5}
+                          />
+                          <TextInput
+                            style={styles.lotDate}
+                            value={x.vence}
+                            onChangeText={(v) => setLineLot(l.egg_type_id, x.id, { vence: maskDate(v) })}
+                            keyboardType="number-pad"
+                            placeholder="vence DD/MM/AAAA"
+                            placeholderTextColor="#9ca3af"
+                            maxLength={10}
+                          />
+                          <TouchableOpacity onPress={() => removeLineLot(l.egg_type_id, x.id)} style={styles.retRemove}><Text style={styles.retRemoveText}>✕</Text></TouchableOpacity>
+                        </View>
+                      ))}
+                      {isPkg && (
+                        <TouchableOpacity onPress={() => addLineLot(l.egg_type_id)} style={styles.lotAdd}>
+                          <Text style={styles.retDupText}>＋ otra fecha (parte de estos paquetes vence otro día)</Text>
+                        </TouchableOpacity>
+                      )}
+                      {isPkg && l.lots.length > 0 && lineLotSplit(l).main < 0 && (
+                        <Text style={styles.shelfRisk}>Las otras fechas suman más paquetes de los que entregás.</Text>
                       )}
                       <View style={styles.priceRow}>
                         <Text style={styles.priceUnit}>
@@ -1119,7 +1246,7 @@ export default function RegisterDeliveryScreen() {
 
         <TouchableOpacity
           style={[styles.saveBtn, isOnline && createDelivery.isPending && { opacity: 0.6 }]}
-          onPress={onSave}
+          onPress={() => { void onSave(); }}
           // Offline la mutación queda "pausada" (isPending=true) y NO debe
           // deshabilitar el botón: la entrega se guarda igual y se encola.
           disabled={isOnline && createDelivery.isPending}

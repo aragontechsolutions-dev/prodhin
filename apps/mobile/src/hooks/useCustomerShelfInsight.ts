@@ -13,6 +13,7 @@ interface RawVisit {
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
   delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_item_lots: { egg_type_id: string; qty: number; expiry_date: string | null }[];
   delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
   delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
@@ -40,6 +41,7 @@ export function useCustomerShelfInsight(customerId?: string) {
           delivered_at, status,
           delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
           delivery_returns(egg_type_id, qty, expiry_date),
+          delivery_item_lots(egg_type_id, qty, expiry_date),
           delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date),
           delivery_shelf_counts(egg_type_id, remaining, expiry_date)
         `)
@@ -51,12 +53,15 @@ export function useCustomerShelfInsight(customerId?: string) {
 
       const visits: VisitData[] = ((data ?? []) as unknown as RawVisit[]).map((v) => ({
         at: v.delivered_at,
-        delivered: v.status !== 'entregado' ? [] : (v.delivery_items ?? []).map((it) => {
+        delivered: v.status !== 'entregado' ? [] : (v.delivery_items ?? []).flatMap((it) => {
+          // Si se entregó con varias fechas, se usa el desglose por fecha
+          const lots = (v.delivery_item_lots ?? []).filter((l) => l.egg_type_id === it.egg_type_id);
+          if (lots.length > 0) return lots.map((l) => ({ egg_type_id: l.egg_type_id, qty: l.qty, expiry_date: l.expiry_date }));
           const isPkg = it.egg_types?.is_packaged ?? false;
           const qty = isPkg
             ? (it.packages != null ? it.packages : it.cajas_plasticas * (it.egg_types?.packages_per_box ?? 0))
             : it.cajas_plasticas;
-          return { egg_type_id: it.egg_type_id, qty, expiry_date: it.expiry_date };
+          return [{ egg_type_id: it.egg_type_id, qty, expiry_date: it.expiry_date }];
         }),
         returned: (v.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty, expiry_date: r.expiry_date })),
         exchanged: (v.delivery_exchanges ?? []).map((x) => ({ egg_type_id: x.egg_type_id, qty: x.qty, old_expiry_date: x.old_expiry_date, new_expiry_date: x.new_expiry_date })),

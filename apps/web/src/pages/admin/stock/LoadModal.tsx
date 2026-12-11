@@ -22,12 +22,15 @@ export default function LoadModal({ driverId, driverName, currentStock, onClose 
   const { data: eggTypes } = useEggTypes();
   const register = useRegisterLoad();
   const [values, setValues] = useState<Record<string, string>>({});
+  // Vencimiento de lo que se carga (solo envasados, opcional)
+  const [expiry, setExpiry] = useState<Record<string, string>>({});
 
   const active = (eggTypes ?? []).filter((t) => t.is_active);
 
   useEffect(() => {
     if (!driverId) return;
     setValues({});
+    setExpiry({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driverId]);
 
@@ -36,6 +39,7 @@ export default function LoadModal({ driverId, driverName, currentStock, onClose 
     const items = active.map((t) => ({
       egg_type_id: t.id,
       cajas_plasticas: parseInt((values[t.id] ?? '0').replace(/[^0-9]/g, ''), 10) || 0,
+      expiry_date: t.is_packaged && expiry[t.id] ? expiry[t.id] : null,
     }));
     if (items.every((it) => it.cajas_plasticas === 0)) {
       toast.error('Ingresá al menos una cantidad a cargar');
@@ -51,10 +55,11 @@ export default function LoadModal({ driverId, driverName, currentStock, onClose 
   }
 
   return (
-    <Modal isOpen={driverId !== null} onClose={onClose} title={`Registrar carga — ${driverName}`} size="md">
+    <Modal isOpen={driverId !== null} onClose={onClose} title={`Registrar carga — ${driverName}`} size="lg">
       <div className="p-6 space-y-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
           Ingresá cuántas cajas plásticas se SUMAN al camión de cada tipo. Los campos vacíos no se cargan.
+          En los envasados podés indicar el vencimiento de lo que se carga: la app se lo sugiere al chofer al entregar.
         </p>
         <div className="space-y-2">
           {active.map((t) => (
@@ -73,6 +78,15 @@ export default function LoadModal({ driverId, driverName, currentStock, onClose 
                 className="w-24 text-sm px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-gray-100 text-center"
               />
               <span className="text-xs text-gray-400 w-6">cp</span>
+              {t.is_packaged ? (
+                <input
+                  type="date"
+                  value={expiry[t.id] ?? ''}
+                  onChange={(e) => setExpiry((v) => ({ ...v, [t.id]: e.target.value }))}
+                  title="Vencimiento de lo que se carga (opcional)"
+                  className="w-36 text-sm px-2 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 dark:text-gray-100"
+                />
+              ) : <span className="w-36" />}
             </div>
           ))}
         </div>
