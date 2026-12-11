@@ -17,7 +17,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useEggTypes } from '../hooks/useEggTypes';
 import { useMyDeliveries } from '../hooks/useMyDeliveries';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
-import { computeStock } from '../lib/truck';
+import { computeStock, computeTruckLots } from '../lib/truck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'TruckStock'>;
@@ -105,6 +105,22 @@ export default function TruckStockScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>{t.name}</Text>
                   <Text style={styles.sub}>{sub}</Text>
+                  {isPkg && cur > 0 && (() => {
+                    const lots = computeTruckLots(t.id, counts ?? [], loads ?? [], deliveries ?? [], typeInfo);
+                    if (!lots.some((l) => l.expiry_date)) return null;
+                    const today = new Date(); today.setHours(0, 0, 0, 0);
+                    return lots.map((l) => {
+                      const days = l.expiry_date ? Math.round((new Date(`${l.expiry_date}T00:00:00`).getTime() - today.getTime()) / 86400000) : null;
+                      const warn = days != null && days <= 3;
+                      return (
+                        <Text key={l.expiry_date ?? 'sf'} style={[styles.lotLine, warn && styles.lotWarn]}>
+                          • {l.qty} paq {l.expiry_date
+                            ? `vence ${l.expiry_date.slice(8, 10)}/${l.expiry_date.slice(5, 7)}${days != null && days < 0 ? ' (VENCIDO)' : days != null && days <= 3 ? ` (en ${days} d)` : ''}`
+                            : 'sin fecha (del recuento)'}
+                        </Text>
+                      );
+                    });
+                  })()}
                 </View>
                 <Text style={styles.stockNum}>{cur} <Text style={styles.stockUnit}>{isPkg ? 'paq' : 'cp'}</Text></Text>
               </View>
@@ -113,7 +129,8 @@ export default function TruckStockScreen() {
 
           <Text style={styles.footnote}>
             El stock se calcula solo: último recuento + cargas − entregas. Las cargas y los recuentos
-            los registra el administrador desde la web; las entregas descuentan solas.
+            los registra el administrador desde la web; las entregas descuentan solas. Las fechas de los
+            envasados salen de la fecha que se pone al cargar y de lo que entregás o cambiás (estimado).
           </Text>
         </ScrollView>
       )}
@@ -147,6 +164,8 @@ const styles = StyleSheet.create({
     borderRadius: 12, padding: 14, borderWidth: 1, borderColor: '#f3f4f6',
   },
   dot: { width: 12, height: 12, borderRadius: 6 },
+  lotLine: { fontSize: 12, color: '#6b7280', marginTop: 1 },
+  lotWarn: { color: '#b91c1c', fontWeight: '700' },
   name: { fontSize: 15, fontWeight: '700', color: '#111827' },
   sub: { fontSize: 12, color: '#9ca3af', marginTop: 1 },
   stockNum: { fontSize: 20, fontWeight: '800', color: '#0f766e' },

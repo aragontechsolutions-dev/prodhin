@@ -187,3 +187,86 @@ export function extractoFor(
   }
   return { movements, system: Math.max(0, running) };
 }
+
+// ── Stock del camión POR FECHA DE VENCIMIENTO (envasados) ────────────────
+export interface TruckLot { expiry_date: string | null; qty: number }
+
+function takeFrom(lots: TruckLot[], qty: number, expiry: string | null | undefined) {
+  let left = qty;
+  if (expiry) {
+    const same = lots.find((l) => l.expiry_date === expiry);
+    if (same) { const t = Math.min(same.qty, left); same.qty -= t; left -= t; }
+  }
+  // Sin fecha o sin lote con esa fecha: sale lo más viejo (primero lo sin
+  // fecha del recuento, después lo que vence antes).
+  lots.sort((a, b) => (a.expiry_date ?? '0000').localeCompare(b.expiry_date ?? '0000'));
+  for (const l of lots) {
+    if (left <= 0) break;
+    const t = Math.min(l.qty, left);
+    l.qty -= t; left -= t;
+  }
+}
+
+function addTo(lots: TruckLot[], qty: number, expiry: string | null | undefined) {
+  if (qty <= 0) return;
+  const e = expiry ?? null;
+  const same = lots.find((l) => l.expiry_date === e);
+  if (same) same.qty += qty; else lots.push({ expiry_date: e, qty });
+}
+
+/**
+ * Lotes por fecha de un envasado en el camión: parte del último recuento
+ * (sin fecha), suma las cargas (con la fecha que puso el admin), resta las
+ * entregas (por su fecha) y aplica los cambios pelo a pelo (sale la fecha
+ * nueva, entra la vieja). Es una estimación: depende de que se carguen las fechas.
+ */
+export function computeTruckLots(
+  typeId: string,
+  counts: TruckCountRow[],
+  loads: TruckLoadRow[],
+  deliveries: MyDeliveryRow[],
+  info?: TypeStockInfo,
+): TruckLot[] {
+  let baseAt = -Infinity;
+  let base = 0;
+  for (const c of counts) {
+    if (c.egg_type_id !== typeId) continue;
+    const at = new Date(c.counted_at).getTime();
+    if (at > baseAt) { baseAt = at; base = baseFromCount(c, info); }
+  }
+  type Ev = { at: number; apply: (lots: TruckLot[]) => void };
+  const evs: Ev[] = [];
+  for (const l of loads) {
+    if (l.egg_type_id !== typeId) continue;
+    const at = new Date(l.created_at).getTime();
+    if (at <= baseAt) continue;
+    const qty = baseFromCp(typeId, l.cajas_plasticas, info);
+    evs.push({ at, apply: (lots) => addTo(lots, qty, l.expiry_date ?? null) });
+  }
+  for (const d of deliveries) {
+    const at = new Date(d.delivered_at).getTime();
+    if (at <= baseAt) continue;
+    if (d.status === 'entregado') {
+      for (const it of d.items) {
+        if (it.egg_type_id !== typeId) continue;
+        const itLots = it.lots ?? [];
+        if (itLots.length > 0) {
+          evs.push({ at, apply: (lots) => itLots.forEach((x) => takeFrom(lots, x.qty, x.expiry_date)) });
+        } else {
+          const qty = baseFromItem(it, info);
+          evs.push({ at, apply: (lots) => takeFrom(lots, qty, it.expiry_date) });
+        }
+      }
+    }
+    for (const x of d.exchanges ?? []) {
+      if (x.egg_type_id !== typeId) continue;
+      evs.push({ at, apply: (lots) => { takeFrom(lots, x.qty, x.new_expiry_date); addTo(lots, x.qty, x.old_expiry_date); } });
+    }
+  }
+  evs.sort((a, b) => a.at - b.at);
+  const lots: TruckLot[] = base > 0 ? [{ expiry_date: null, qty: base }] : [];
+  for (const e of evs) e.apply(lots);
+  return lots
+    .filter((l) => l.qty > 0)
+    .sort((a, b) => (a.expiry_date ?? '9999').localeCompare(b.expiry_date ?? '9999'));
+}

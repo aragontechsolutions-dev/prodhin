@@ -22,7 +22,7 @@ export interface DeliveryItemRow {
 
 export interface ReturnRow { egg_type_name: string | null; qty: number; expiry_date: string | null; reason: string }
 export interface ShelfRow { egg_type_name: string | null; remaining: number; expiry_date: string | null }
-export interface ExchangeRow { egg_type_name: string | null; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }
+export interface ExchangeRow { egg_type_id?: string; egg_type_name: string | null; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }
 
 export interface MyDeliveryRow {
   id: string;
@@ -60,7 +60,7 @@ interface RawDelivery {
   delivery_returns?: { qty: number; expiry_date: string | null; reason: string; egg_types: { name: string } | null }[];
   delivery_shelf_counts?: { remaining: number; expiry_date: string | null; egg_types: { name: string } | null }[];
   delivery_item_lots?: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  delivery_exchanges?: { qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
+  delivery_exchanges?: { egg_type_id?: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null; egg_types: { name: string } | null }[];
   customers: {
     customer_type: 'persona_fisica' | 'empresa';
     first_name: string | null;
@@ -91,7 +91,7 @@ const SELECT_OPTIONAL: Record<string, string> = {
   delivery_item_lots: 'delivery_item_lots(egg_type_id, qty, expiry_date)',
   delivery_returns: 'delivery_returns(qty, expiry_date, reason, egg_types(name))',
   delivery_shelf_counts: 'delivery_shelf_counts(remaining, expiry_date, egg_types(name))',
-  delivery_exchanges: 'delivery_exchanges(qty, old_expiry_date, new_expiry_date, egg_types(name))',
+  delivery_exchanges: 'delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date, egg_types(name))',
 };
 
 function customerName(c: RawDelivery['customers']): string {
@@ -133,7 +133,7 @@ function mapRow(d: RawDelivery): MyDeliveryRow {
     returns: (d.delivery_returns ?? []).map((r) => ({ egg_type_name: r.egg_types?.name ?? null, qty: r.qty, expiry_date: r.expiry_date, reason: r.reason })),
     shelf: (d.delivery_shelf_counts ?? []).map((s) => ({ egg_type_name: s.egg_types?.name ?? null, remaining: s.remaining, expiry_date: s.expiry_date ?? null })),
     exchanges: (d.delivery_exchanges ?? []).map((x) => ({
-      egg_type_name: x.egg_types?.name ?? null, qty: x.qty, old_expiry_date: x.old_expiry_date, new_expiry_date: x.new_expiry_date,
+      egg_type_id: x.egg_type_id, egg_type_name: x.egg_types?.name ?? null, qty: x.qty, old_expiry_date: x.old_expiry_date, new_expiry_date: x.new_expiry_date,
     })),
     total_cajas_plasticas: items.reduce((s, it) => s + it.cajas_plasticas, 0),
   };

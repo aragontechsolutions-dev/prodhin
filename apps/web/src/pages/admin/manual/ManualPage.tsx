@@ -529,7 +529,9 @@ export default function ManualPage() {
             'Por cliente y producto: última entrega (y su vencimiento), último conteo, cuánto vende por día, stock estimado hoy y cantidad sugerida.',
             'Sugerido = lo que vende por día × días entre visitas − lo que todavía tiene.',
             '⚠ Riesgo de vencimiento: con la rotación actual, el stock del local no se vende antes de la fecha de vencimiento de la última entrega.',
-            'Clic en una fila para ver el historial de intervalos medidos.',
+            'Clic en una fila para ver el historial de intervalos medidos y el control de conteos (esperado → contado).',
+            '⚠ descuadre: el último conteo no coincide con lo que debería haber según lo registrado y la rotación (diferencia de 6 paq o más y de al menos 25 %). Puede ser error de conteo, producto en depósito, una entrega no registrada o una venta fuera de lo normal. Hay un filtro para ver solo estos casos.',
+            '📤 Resumen para el cliente: arma un mensaje con lo que tiene por fecha, cuánto vende, lo sugerido por visita y lo que conviene cambiar o retirar. Se puede copiar, enviar por WhatsApp (si el cliente tiene teléfono) o imprimir.',
           ]} />
           <Tip>Cuantos más conteos cargue el chofer, más precisa es la rotación. Si en una visita no cuenta, el cálculo usa el siguiente conteo disponible. La app le muestra al chofer el mismo sugerido al registrar la entrega.</Tip>
         </section>

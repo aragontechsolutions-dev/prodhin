@@ -32,7 +32,7 @@ import { isoToDdmmyyyy, maskDate, ddmmyyyyToIso } from '../lib/dates';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
 import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
-import { computeStock } from '../lib/truck';
+import { computeStock, computeTruckLots } from '../lib/truck';
 import type { DeliveryMode, PaymentMethod, ReturnReason } from '../lib/deliveries';
 import { formatCajonesFor, formatMoney, priceUnitLabel, packagesTotal, lineTotalUnified } from '../lib/pricing';
 import { notifyNow } from '../lib/notifications';
@@ -268,11 +268,16 @@ export default function RegisterDeliveryScreen() {
     });
   }
   /**
-   * Vencimiento sugerido: el de la última carga del camión de ese producto
-   * (si el admin lo indicó). El chofer lo puede cambiar.
+   * Vencimiento sugerido: el lote con fecha más próxima (no vencido) que queda
+   * en el camión — se entrega primero lo que vence antes. Si no se puede
+   * estimar, la fecha de la última carga. El chofer lo puede cambiar.
    */
   function loadDateFor(typeId: string): string {
     if (!typeById(typeId)?.is_packaged) return '';
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const lot = computeTruckLots(typeId, truckCounts ?? [], truckLoads ?? [], myDeliveries ?? [], typeInfo)
+      .find((l) => l.expiry_date && l.expiry_date >= todayIso);
+    if (lot?.expiry_date) return isoToDdmmyyyy(lot.expiry_date);
     const withDate = (truckLoads ?? [])
       .filter((l) => l.egg_type_id === typeId && l.expiry_date)
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
