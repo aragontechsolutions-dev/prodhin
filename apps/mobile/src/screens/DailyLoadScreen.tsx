@@ -26,6 +26,8 @@ import { getPendingLoad } from '../lib/loadConfirm';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { uuidv4 } from '../lib/uuid';
 import { computeStock } from '../lib/truck';
+import { useRouteShelfPlan } from '../hooks/useRouteShelfPlan';
+import { suggestedQty } from '../lib/sellthrough';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'DailyLoad'>;
 
@@ -41,14 +43,25 @@ interface Contributor {
   customerId: string;
   name: string;
   expected: number; // cajas plásticas esperadas
+  source: 'historial' | 'rotacion';
+  pkgs?: number;    // envasados por rotación: paquetes sugeridos
+}
+
+/** Cambios y retiros previstos en un cliente de la ruta. */
+interface ShelfTask {
+  customerId: string;
+  name: string;
+  items: { typeId: string; typeName: string; exchange: number; expired: number; nextExpiry: string | null }[];
 }
 
 interface TypeSuggestion {
   eggTypeId: string;
   name: string;
   color: EggType['color'];
-  suggested: number;      // cajas plásticas (con margen, redondeado hacia arriba)
+  suggested: number;      // cajas plásticas (con margen, redondeado hacia arriba) + cambios
   rawExpected: number;    // esperado sin margen
+  exchangeCp: number;     // cajas para cambios pelo a pelo previstos
+  exchangePkgs: number;   // paquetes para cambios pelo a pelo previstos
   contributors: Contributor[];
 }
 
@@ -145,7 +158,35 @@ export default function DailyLoadScreen() {
     return allCustomers.filter((c) => ids.has(c.id));
   }, [routeData, allCustomers, hasRouteToday, todayDow]);
 
-  // Predicción por promedio ponderado por frecuencia
+  // Rotación y existencia estimada por fecha de los clientes de la ruta
+  const { data: shelfPlan } = useRouteShelfPlan(routeCustomers.map((c) => c.id));
+  const typeMeta = useMemo(() => {
+    const m = new Map<string, EggType>();
+    (eggTypes ?? []).forEach((t) => m.set(t.id, t));
+    return m;
+  }, [eggTypes]);
+
+  // Cambios pelo a pelo y retiros previstos por cliente
+  const shelfTasks = useMemo<ShelfTask[]>(() => {
+    const out: ShelfTask[] = [];
+    for (const c of routeCustomers) {
+      const plan = shelfPlan?.[c.id];
+      if (!plan) continue;
+      const items: ShelfTask['items'] = [];
+      for (const ins of Object.values(plan.byType)) {
+        const lots = ins.projectedLots ?? [];
+        const exchange = lots.filter((l) => !l.expired).reduce((a, l) => a + l.atRisk, 0);
+        const expired = lots.filter((l) => l.expired).reduce((a, l) => a + l.qty, 0);
+        if (exchange <= 0 && expired <= 0) continue;
+        const nextExpiry = lots.find((l) => l.atRisk > 0 && !l.expired)?.expiry_date ?? null;
+        items.push({ typeId: ins.egg_type_id, typeName: typeMeta.get(ins.egg_type_id)?.name ?? '¿?', exchange, expired, nextExpiry });
+      }
+      if (items.length > 0) out.push({ customerId: c.id, name: getDisplayName(c), items });
+    }
+    return out;
+  }, [routeCustomers, shelfPlan, typeMeta]);
+
+  // Predicción: rotación (envasados con datos) o promedio ponderado por frecuencia
   const { suggestions, deliveriesUsed, withHistory } = useMemo(() => {
     const delivered = (deliveries ?? []).filter((d) => d.status === 'entregado');
 
@@ -177,39 +218,71 @@ export default function DailyLoadScreen() {
     const perType = new Map<string, TypeSuggestion>();
     const customersWithHistory = new Set<string>();
 
+    const aggFor = (typeId: string, name: string, color: EggType['color']): TypeSuggestion => {
+      const agg = perType.get(typeId) ?? {
+        eggTypeId: typeId, name, color, suggested: 0, rawExpected: 0, exchangeCp: 0, exchangePkgs: 0, contributors: [],
+      };
+      perType.set(typeId, agg);
+      return agg;
+    };
+
     for (const c of routeCustomers) {
       const hist = byCustomer.get(c.id);
+      const plan = shelfPlan?.[c.id];
+      // Envasados con rotación medida: se usa lo que realmente necesita el local
+      const byRotation = new Set<string>();
+      for (const ins of Object.values(plan?.byType ?? {})) {
+        const t = typeMeta.get(ins.egg_type_id);
+        const ppb = t?.packages_per_box ?? 0;
+        if (!t?.is_packaged || ppb <= 0 || ins.ratePerDay == null) continue;
+        const pkgs = suggestedQty(ins.ratePerDay, plan?.avgGapDays ?? null, ins.estimatedStockNow) ?? 0;
+        byRotation.add(ins.egg_type_id);
+        customersWithHistory.add(c.id);
+        if (pkgs <= 0) continue;
+        const agg = aggFor(ins.egg_type_id, t.name, t.color);
+        agg.rawExpected += pkgs / ppb;
+        agg.contributors.push({ customerId: c.id, name: getDisplayName(c), expected: pkgs / ppb, source: 'rotacion', pkgs });
+      }
       if (!hist || hist.visits === 0) continue;
       customersWithHistory.add(c.id);
       for (const [typeId, t] of hist.perType) {
+        if (byRotation.has(typeId)) continue;
         const freq = t.count / hist.visits;      // qué tan seguido compra ese tipo
         const typicalQty = t.qtySum / t.count;   // cantidad típica cuando compra
         const expected = typicalQty * freq;      // valor esperado
-        const agg = perType.get(typeId) ?? {
-          eggTypeId: typeId,
-          name: t.name,
-          color: t.color,
-          suggested: 0,
-          rawExpected: 0,
-          contributors: [],
-        };
+        const agg = aggFor(typeId, t.name, t.color);
         agg.rawExpected += expected;
-        agg.contributors.push({ customerId: c.id, name: getDisplayName(c), expected });
-        perType.set(typeId, agg);
+        agg.contributors.push({ customerId: c.id, name: getDisplayName(c), expected, source: 'historial' });
+      }
+    }
+
+    // Paquetes frescos para los cambios pelo a pelo previstos
+    for (const task of shelfTasks) {
+      for (const it of task.items) {
+        if (it.exchange <= 0) continue;
+        const t = typeMeta.get(it.typeId);
+        if (!t) continue;
+        const agg = aggFor(it.typeId, t.name, t.color);
+        agg.exchangePkgs += it.exchange;
       }
     }
 
     const list = [...perType.values()]
-      .map((s) => ({
-        ...s,
-        suggested: Math.ceil(s.rawExpected * MARGIN),
-        contributors: s.contributors.sort((a, b) => b.expected - a.expected),
-      }))
+      .map((s) => {
+        const ppb = typeMeta.get(s.eggTypeId)?.packages_per_box ?? 0;
+        const exchangeCp = s.exchangePkgs > 0 && ppb > 0 ? Math.ceil(s.exchangePkgs / ppb) : 0;
+        return {
+          ...s,
+          exchangeCp,
+          suggested: Math.ceil(s.rawExpected * MARGIN) + exchangeCp,
+          contributors: s.contributors.sort((a, b) => b.expected - a.expected),
+        };
+      })
       .filter((s) => s.suggested > 0)
       .sort((a, b) => b.suggested - a.suggested);
 
     return { suggestions: list, deliveriesUsed: delivered.length, withHistory: customersWithHistory.size };
-  }, [deliveries, routeCustomers]);
+  }, [deliveries, routeCustomers, shelfPlan, shelfTasks, typeMeta]);
 
   // Descontar lo que ya está en el camión: A cargar = máx(0, demanda − stock)
   const rows = useMemo(
@@ -324,6 +397,28 @@ export default function DailyLoadScreen() {
             </View>
           </View>
 
+          {shelfTasks.length > 0 && (
+            <View style={styles.taskCard}>
+              <Text style={styles.taskTitle}>🔄 Cambios y retiros en la ruta de hoy</Text>
+              <Text style={styles.taskHint}>
+                Según lo registrado en cada local (existencia estimada por fecha). Los paquetes para cambios ya están sumados en "a cargar".
+              </Text>
+              {shelfTasks.map((task) => (
+                <View key={task.customerId} style={styles.taskRow}>
+                  <Text style={styles.taskCustomer} numberOfLines={1}>{task.name}</Text>
+                  {task.items.map((it) => (
+                    <Text key={it.typeId} style={styles.taskItem}>
+                      {it.typeName}:
+                      {it.exchange > 0 ? ` cambiar ~${it.exchange} paq${it.nextExpiry ? ` (vencen ${it.nextExpiry.slice(8, 10)}/${it.nextExpiry.slice(5, 7)})` : ''}` : ''}
+                      {it.exchange > 0 && it.expired > 0 ? ' ·' : ''}
+                      {it.expired > 0 ? ` retirar ${it.expired} paq vencidos` : ''}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          )}
+
           <TouchableOpacity style={styles.stockLink} onPress={() => navigation.navigate('TruckStock')} activeOpacity={0.8}>
             <Text style={styles.stockLinkText}>🚚 Ver / actualizar stock del camión</Text>
             <Text style={styles.stockLinkArrow}>›</Text>
@@ -332,6 +427,7 @@ export default function DailyLoadScreen() {
           <Text style={styles.note}>
             Basado en {deliveriesUsed} entregas de los últimos 90 días.
             {' '}{withHistory}/{routeCustomers.length} clientes de la ruta tienen historial.
+            {' '}En los envasados con rotación medida se usa lo que realmente vende cada local (menos lo que todavía tiene); en el resto, el promedio de entregas.
           </Text>
 
           {rows.length === 0 ? (
@@ -359,6 +455,9 @@ export default function DailyLoadScreen() {
                       {paqOf(s.eggTypeId, s.toLoad) !== '' && (
                         <Text style={styles.typeSub}>a cargar {s.toLoad} cp{paqOf(s.eggTypeId, s.toLoad)}</Text>
                       )}
+                      {s.exchangeCp > 0 && (
+                        <Text style={styles.typeExchange}>incluye {s.exchangeCp} cp ({s.exchangePkgs} paq) para cambios pelo a pelo</Text>
+                      )}
                     </View>
                     <View style={styles.toLoadBox}>
                       <Text style={[styles.typeQty, s.toLoad === 0 && styles.typeQtyDone]}>{s.toLoad}</Text>
@@ -371,7 +470,9 @@ export default function DailyLoadScreen() {
                       {s.contributors.map((ct) => (
                         <View key={ct.customerId} style={styles.brRow}>
                           <Text style={styles.brName} numberOfLines={1}>{ct.name}</Text>
-                          <Text style={styles.brQty}>~{ct.expected.toFixed(1)} cp</Text>
+                          <Text style={styles.brQty}>
+                            {ct.source === 'rotacion' ? `${ct.pkgs} paq · rotación` : `~${ct.expected.toFixed(1)} cp`}
+                          </Text>
                         </View>
                       ))}
                     </View>
@@ -432,6 +533,13 @@ const styles = StyleSheet.create({
   typeDot: { width: 12, height: 12, borderRadius: 6 },
   typeName: { fontSize: 15, fontWeight: '700', color: '#111827' },
   typeSub: { fontSize: 12, color: '#9ca3af', marginTop: 2 },
+  typeExchange: { fontSize: 12, color: '#0e7490', fontWeight: '700', marginTop: 2 },
+  taskCard: { backgroundColor: '#ecfeff', borderRadius: 14, borderWidth: 1, borderColor: '#a5f3fc', padding: 14, gap: 6 },
+  taskTitle: { fontSize: 15, fontWeight: '800', color: '#0e7490' },
+  taskHint: { fontSize: 12, color: '#155e75' },
+  taskRow: { borderTopWidth: 1, borderTopColor: '#cffafe', paddingTop: 6, gap: 2 },
+  taskCustomer: { fontSize: 14, fontWeight: '700', color: '#111827' },
+  taskItem: { fontSize: 13, color: '#374151' },
   typeQty: { fontSize: 22, fontWeight: '800', color: '#1d4ed8', minWidth: 40, textAlign: 'right' },
   chevron: { fontSize: 14, color: '#9ca3af', width: 16, textAlign: 'center' },
   breakdown: { borderTopWidth: 1, borderTopColor: '#f3f4f6', paddingHorizontal: 14, paddingVertical: 6 },

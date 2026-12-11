@@ -550,6 +550,7 @@ export default function ManualPage() {
             'Paquetes ya vencidos en locales (retirar o cambiar), los que vencen en los próximos 7/15/30/60 días y los que no llegan a venderse antes de vencer (candidatos a cambio pelo a pelo).',
             'Resumen por producto y detalle por cliente, ordenado por fecha de vencimiento, indicando en qué se basa la estimación (fecha del último conteo).',
           ]} />
+          <P>En el <strong>Dashboard</strong> hay tres tarjetas con el resumen (vencidos en locales, vencen en 7 días y no llegan a venderse) que llevan a esta página. En la app, <strong>Carga del día</strong> le muestra al chofer los cambios y retiros de su ruta y suma los paquetes para los cambios a lo que tiene que cargar.</P>
           <Tip>Solo se puede seguir lo que tiene fecha cargada. Para que sea preciso: cargar el vencimiento al entregar (o escanear) y contar la existencia por fecha en cada visita. En la app, al registrar la entrega, el chofer ve "Debería tener (estimado)" para comparar con lo que cuenta.</Tip>
         </section>
 

@@ -134,6 +134,8 @@ const SECTIONS: Item[] = [
     icon: '🚚',
     title: 'Carga del día',
     body: [
+      'En los envasados con rotación medida, la sugerencia usa lo que realmente vende cada local menos lo que todavía tiene (no solo el promedio de entregas). Tocá un tipo para ver de qué cliente sale cada cantidad ("rotación" o promedio).',
+      '"🔄 Cambios y retiros en la ruta de hoy": lista los clientes de tu ruta donde hay paquetes que no llegan a venderse antes de vencer (para cambio pelo a pelo) o que ya estarían vencidos (para retirar). Los paquetes para los cambios ya están sumados en "a cargar".',
       'Cuando el administrador registra la carga del camión, te aparece un aviso y el menú marca "Carga del día" con ⚠️ sin confirmar.',
       'Entrá y CONFIRMÁ la carga: "Todo correcto" si coincide, o "Hay diferencias" para poner las cantidades reales por tipo y una nota.',
       'Hasta que no confirmes, no vas a poder registrar entregas (te lo avisa y te manda a confirmar).',

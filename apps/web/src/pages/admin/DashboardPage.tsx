@@ -10,6 +10,7 @@ import { useProspects, useCompetitors } from '../../hooks/useMarketIntel';
 import { useDebtBalances } from '../../hooks/useDebts';
 import { useStockDiscrepancies } from '../../hooks/useStockDiscrepancies';
 import { formatMoney } from '../../lib/pricing';
+import { useCustomerRotation } from '../../hooks/useCustomerRotation';
 
 function StatCard({
   label, value, icon, colorBg, colorText, alert,
@@ -51,6 +52,22 @@ export default function DashboardPage() {
   const { data: competidores } = useCompetitors();
   const { data: debtBalances } = useDebtBalances();
   const { data: descuadresPend } = useStockDiscrepancies('pendiente');
+  // Mercadería en locales: misma consulta que "Por vencer" (comparte caché)
+  const { data: rotation, isLoading: loadingRotation } = useCustomerRotation(180);
+  const shelfAlerts = (() => {
+    let vencidos = 0, vencen7 = 0, enRiesgo = 0;
+    const clientes = new Set<string>();
+    for (const c of rotation ?? []) {
+      for (const p of c.products) {
+        for (const l of p.projectedLots ?? []) {
+          if (l.expired) { vencidos += l.qty; clientes.add(c.customer_id); continue; }
+          if (l.daysToExpiry != null && l.daysToExpiry <= 7) vencen7 += l.qty;
+          if (l.atRisk > 0) { enRiesgo += l.atRisk; clientes.add(c.customer_id); }
+        }
+      }
+    }
+    return { vencidos, vencen7, enRiesgo, clientes: clientes.size };
+  })();
 
   const maplesPendientes = (maplesPend ?? []).length;
   const devolucionesPendientes = (returnsPend ?? []).length;
@@ -181,6 +198,25 @@ export default function DashboardPage() {
           <p className="text-xs text-gray-500 dark:text-gray-400">Cajas plásticas en locales</p>
           <p className="text-2xl font-bold mt-1 text-teal-600 dark:text-teal-400">{cajasEnLocales} 📦</p>
           <p className="text-xs text-gray-400 mt-0.5">Prestadas, sin recoger</p>
+        </Link>
+      </div>
+
+      {/* Mercadería en locales (estimada) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Link to="/admin/por-vencer" className={`rounded-2xl p-5 shadow-sm border transition ${shelfAlerts.vencidos > 0 ? 'bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-700 hover:border-red-400' : 'bg-white dark:bg-gray-900 border-gray-100 dark:border-gray-800'}`}>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Vencidos en locales</p>
+          <p className={`text-2xl font-bold mt-1 ${shelfAlerts.vencidos > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{loadingRotation ? '…' : `${shelfAlerts.vencidos} paq`} ⛔</p>
+          <p className="text-xs text-gray-400 mt-0.5">{shelfAlerts.vencidos > 0 ? 'Retirar o cambiar en la próxima visita' : 'Nada vencido (según lo registrado)'}</p>
+        </Link>
+        <Link to="/admin/por-vencer" className={`rounded-2xl p-5 shadow-sm border transition ${shelfAlerts.vencen7 > 0 ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 hover:border-amber-400' : 'bg-white dark:bg-gray-900 border-gray-100 dark:border-gray-800'}`}>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Vencen en 7 días</p>
+          <p className={`text-2xl font-bold mt-1 ${shelfAlerts.vencen7 > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-900 dark:text-gray-100'}`}>{loadingRotation ? '…' : `${shelfAlerts.vencen7} paq`} ⏳</p>
+          <p className="text-xs text-gray-400 mt-0.5">En los locales de los clientes</p>
+        </Link>
+        <Link to="/admin/por-vencer" className={`rounded-2xl p-5 shadow-sm border transition ${shelfAlerts.enRiesgo > 0 ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 hover:border-amber-400' : 'bg-white dark:bg-gray-900 border-gray-100 dark:border-gray-800'}`}>
+          <p className="text-xs text-gray-500 dark:text-gray-400">No llegan a venderse</p>
+          <p className={`text-2xl font-bold mt-1 ${shelfAlerts.enRiesgo > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-900 dark:text-gray-100'}`}>{loadingRotation ? '…' : `${shelfAlerts.enRiesgo} paq`} 🔄</p>
+          <p className="text-xs text-gray-400 mt-0.5">{shelfAlerts.clientes > 0 ? `Candidatos a cambio pelo a pelo · ${shelfAlerts.clientes} clientes` : 'Candidatos a cambio pelo a pelo'}</p>
         </Link>
       </div>
 
