@@ -12,6 +12,7 @@ export interface Competitor {
   radius_m: number;
   notes: string | null;
   status: CompetitorStatus;
+  created_at: string;
   creator?: { full_name: string | null } | null;
 }
 
@@ -21,7 +22,7 @@ export function useCompetitors() {
     queryFn: async (): Promise<Competitor[]> => {
       const { data, error } = await supabase
         .from('competitors')
-        .select('id, name, lat, lng, radius_m, notes, status, creator:created_by(full_name)')
+        .select('id, name, lat, lng, radius_m, notes, status, created_at, creator:created_by(full_name)')
         .order('created_at', { ascending: false });
       if (error) throw error;
       return (data ?? []) as unknown as Competitor[];

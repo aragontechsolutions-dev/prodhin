@@ -14,6 +14,10 @@ import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import ConfirmDialog from '../../../components/ui/ConfirmDialog';
 import BarcodesModal from './BarcodesModal';
+import Pagination from '../../../components/ui/Pagination';
+import ListFilters from '../../../components/ui/ListFilters';
+import { usePagination } from '../../../hooks/usePagination';
+import { inDateFilter, matchesSearch, byNewest } from '../../../lib/listFilters';
 import { useEggTypeBarcodes } from '../../../hooks/useEggTypeBarcodes';
 
 const colorOptions = [
@@ -39,6 +43,14 @@ export default function EggTypesPage() {
   const [confirmDelete, setConfirmDelete] = useState<EggType | null>(null);
   const [barcodesFor, setBarcodesFor] = useState<EggType | null>(null);
   const { data: barcodes } = useEggTypeBarcodes();
+  const [search, setSearch] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const filtered = (eggTypes ?? [])
+    .filter((t) => matchesSearch(search, t.name, (barcodes ?? []).filter((b) => b.egg_type_id === t.id).map((b) => b.code).join(' ')))
+    .filter((t) => inDateFilter(t.created_at, from, to))
+    .sort(byNewest((t) => t.created_at));
+  const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(filtered, 10);
 
   const [form, setForm] = useState({ name: '', color: '' as '' | 'rojo' | 'blanco', sort_order: 0, is_active: true, is_packaged: false, eggs_per_package: '', packages_per_box: '', min_price: '', maples_per_box: '', uses_plastic_maples: false });
 
@@ -138,6 +150,13 @@ export default function EggTypesPage() {
         <Button onClick={openCreate}>+ Nueva categoría</Button>
       </div>
 
+      <ListFilters
+        search={search} onSearch={(v) => { setSearch(v); changePage(1); }}
+        searchPlaceholder="Nombre de la categoría o código de barras…"
+        from={from} to={to} onFrom={(v) => { setFrom(v); changePage(1); }} onTo={(v) => { setTo(v); changePage(1); }}
+        dateLabel="Creada"
+      />
+
       <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         {isLoading ? (
           <div className="flex items-center justify-center py-16">
@@ -147,6 +166,8 @@ export default function EggTypesPage() {
           <div className="text-center py-16 text-gray-500 dark:text-gray-400 text-sm">
             No hay categorías. Creá la primera.
           </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-16 text-gray-500 dark:text-gray-400 text-sm">Ninguna categoría coincide con los filtros.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -161,7 +182,7 @@ export default function EggTypesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
-                {(eggTypes ?? []).map((t) => (
+                {paginated.map((t) => (
                   <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-2">
@@ -211,6 +232,8 @@ export default function EggTypesPage() {
                 ))}
               </tbody>
             </table>
+            <Pagination page={page} totalPages={totalPages} pageSize={pageSize} total={filtered.length}
+              onPageChange={changePage} onPageSizeChange={changePageSize} />
           </div>
         )}
       </div>

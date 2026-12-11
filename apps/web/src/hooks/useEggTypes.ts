@@ -13,6 +13,7 @@ export interface EggType {
   min_price: number | null;      // mínimo: por cajón (suelto) o por envase (envasado)
   maples_per_box: number | null; // maples por caja plástica (sueltos)
   uses_plastic_maples: boolean;  // suelto con maples plásticos retornables (balance aparte)
+  created_at?: string;
 }
 
 export interface EggTypeInput {
@@ -36,7 +37,7 @@ export function useEggTypes() {
     queryFn: async (): Promise<EggType[]> => {
       const { data, error } = await supabase
         .from('egg_types')
-        .select('id, name, color, sort_order, is_active, is_packaged, eggs_per_package, packages_per_box, min_price, maples_per_box, uses_plastic_maples')
+        .select('id, name, color, sort_order, is_active, is_packaged, eggs_per_package, packages_per_box, min_price, maples_per_box, uses_plastic_maples, created_at')
         .order('sort_order', { ascending: true });
       if (error) throw error;
       return (data ?? []) as EggType[];

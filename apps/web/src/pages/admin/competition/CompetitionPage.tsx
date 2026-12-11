@@ -8,6 +8,10 @@ import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import Modal from '../../../components/ui/Modal';
 import Badge from '../../../components/ui/Badge';
+import Pagination from '../../../components/ui/Pagination';
+import ListFilters from '../../../components/ui/ListFilters';
+import { usePagination } from '../../../hooks/usePagination';
+import { inDateFilter, matchesSearch, byNewest } from '../../../lib/listFilters';
 import {
   useCompetitors, useSaveCompetitor, useDeleteCompetitor, useApproveCompetitor,
   useProspects, useUpdateProspectStatus, useConvertProspect,
@@ -58,7 +62,22 @@ export default function CompetitionPage() {
   const [converting, setConverting] = useState<Prospect | null>(null);
 
   const prospects = allProspects ?? [];
-  const listProspects = tab === 'all' ? prospects : prospects.filter((p) => p.status === tab);
+  const [listMode, setListMode] = useState<'prospectos' | 'competidores'>('prospectos');
+  const [search, setSearch] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const listProspects = useMemo(() => (tab === 'all' ? prospects : prospects.filter((p) => p.status === tab))
+    .filter((p) => matchesSearch(search, p.name, p.address, p.phone, p.creator?.full_name))
+    .filter((p) => inDateFilter(p.created_at, from, to))
+    .sort(byNewest((p) => p.created_at)),
+  [prospects, tab, search, from, to]);
+  const listCompetitors = useMemo(() => (competitors ?? [])
+    .filter((c) => matchesSearch(search, c.name, c.notes, c.creator?.full_name))
+    .filter((c) => inDateFilter(c.created_at, from, to))
+    .sort(byNewest((c) => c.created_at)),
+  [competitors, search, from, to]);
+  const pagP = usePagination(listProspects, 10);
+  const pagC = usePagination(listCompetitors, 10);
 
   const approvedComp = (competitors ?? []).filter((c) => c.status === 'aprobado');
   const pendingComp = (competitors ?? []).filter((c) => c.status === 'pendiente');
@@ -193,10 +212,78 @@ export default function CompetitionPage() {
         )}
       </div>
 
-      {/* Prospectos */}
+      {/* Listados: prospectos / competidores */}
+      <div className="flex bg-gray-100 dark:bg-gray-800 rounded-lg p-1 gap-1 w-fit">
+        {([['prospectos', `Prospectos (${prospects.length})`], ['competidores', `Competidores (${(competitors ?? []).length})`]] as const).map(([v, label]) => (
+          <button key={v} onClick={() => setListMode(v)}
+            className={`px-3 py-1.5 rounded-md text-sm font-semibold transition ${listMode === v ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <ListFilters
+        search={search} onSearch={(v) => { setSearch(v); pagP.changePage(1); pagC.changePage(1); }}
+        searchPlaceholder={listMode === 'prospectos' ? 'Nombre, dirección, teléfono o chofer…' : 'Nombre, notas o chofer…'}
+        from={from} to={to}
+        onFrom={(v) => { setFrom(v); pagP.changePage(1); pagC.changePage(1); }}
+        onTo={(v) => { setTo(v); pagP.changePage(1); pagC.changePage(1); }}
+        dateLabel={listMode === 'prospectos' ? 'Relevado' : 'Marcado'}
+      />
+
+      {listMode === 'competidores' && (
+        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
+          {listCompetitors.length === 0 ? (
+            <div className="text-center py-14 text-gray-500 dark:text-gray-400 text-sm">Sin competidores para estos filtros.</div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700">
+                    <tr className="text-left text-gray-600 dark:text-gray-400">
+                      <th className="px-5 py-3 font-medium">Fecha</th>
+                      <th className="px-5 py-3 font-medium">Competidor</th>
+                      <th className="px-5 py-3 font-medium">Estado</th>
+                      <th className="px-5 py-3 font-medium text-right">Radio</th>
+                      <th className="px-5 py-3 font-medium">Marcado por</th>
+                      <th className="px-5 py-3" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
+                    {pagC.paginated.map((c) => (
+                      <tr key={c.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                        <td className="px-5 py-3 whitespace-nowrap text-gray-500 dark:text-gray-400">{new Date(c.created_at).toLocaleDateString('es-UY')}</td>
+                        <td className="px-5 py-3">
+                          <p className="font-medium text-gray-900 dark:text-gray-100">{c.name}</p>
+                          {c.notes && <p className="text-xs text-gray-500 dark:text-gray-400">{c.notes}</p>}
+                        </td>
+                        <td className="px-5 py-3">{c.status === 'aprobado' ? <Badge variant="green">Aprobado</Badge> : <Badge variant="yellow">Pendiente</Badge>}</td>
+                        <td className="px-5 py-3 text-right text-gray-700 dark:text-gray-300">{c.radius_m} m</td>
+                        <td className="px-5 py-3 text-gray-600 dark:text-gray-400">{c.creator?.full_name ?? 'admin'}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex gap-1.5 justify-end">
+                            {c.status !== 'aprobado' && <Button size="sm" onClick={() => approveComp.mutate(c.id)}>Aprobar</Button>}
+                            <Button size="sm" variant="secondary" onClick={() => { editCompetitor(c); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</Button>
+                            <Button size="sm" variant="danger" onClick={() => delComp.mutate(c.id)}>Borrar</Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination page={pagC.page} totalPages={pagC.totalPages} pageSize={pagC.pageSize} total={listCompetitors.length}
+                onPageChange={pagC.changePage} onPageSizeChange={pagC.changePageSize} />
+            </>
+          )}
+        </div>
+      )}
+
+      {listMode === 'prospectos' && (
+      <>
       <div className="flex bg-gray-100 dark:bg-gray-800 rounded-lg p-1 gap-1 w-fit">
         {STATUS_TABS.map((t) => (
-          <button key={t.value} onClick={() => setTab(t.value)}
+          <button key={t.value} onClick={() => { setTab(t.value); pagP.changePage(1); }}
             className={`px-3 py-1.5 rounded-md text-sm font-medium transition ${tab === t.value ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>
             {t.label}
           </button>
@@ -204,13 +291,15 @@ export default function CompetitionPage() {
       </div>
 
       {listProspects.length === 0 ? (
-        <div className="text-center py-14 text-gray-500 dark:text-gray-400 text-sm">Sin prospectos en este estado.</div>
+        <div className="text-center py-14 text-gray-500 dark:text-gray-400 text-sm">Sin prospectos para estos filtros.</div>
       ) : (
+        <>
         <div className="grid gap-3 lg:grid-cols-2">
-          {listProspects.map((p) => (
+          {pagP.paginated.map((p) => (
             <div key={p.id} className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
+                  <p className="text-xs text-gray-400">{new Date(p.created_at).toLocaleDateString('es-UY')}</p>
                   <p className="font-semibold text-gray-900 dark:text-gray-100">{p.name}</p>
                   <p className="text-xs text-gray-500 dark:text-gray-400">{p.address || 'Sin dirección'} · {p.phone || 'sin tel.'} · {p.creator?.full_name ?? 'chofer'}</p>
                 </div>
@@ -245,6 +334,13 @@ export default function CompetitionPage() {
             </div>
           ))}
         </div>
+        <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden">
+          <Pagination page={pagP.page} totalPages={pagP.totalPages} pageSize={pagP.pageSize} total={listProspects.length}
+            onPageChange={pagP.changePage} onPageSizeChange={pagP.changePageSize} />
+        </div>
+        </>
+      )}
+      </>
       )}
 
       <ConvertModal prospect={converting} onClose={() => setConverting(null)} reviewerId={profile?.id ?? ''} convert={convert} />

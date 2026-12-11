@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { toast } from 'sonner';
 import { normalizeUruguayPhone } from '../../../utils/phone';
 import Pagination from '../../../components/ui/Pagination';
@@ -10,6 +10,8 @@ import Modal from '../../../components/ui/Modal';
 import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import ConfirmDialog from '../../../components/ui/ConfirmDialog';
+import ListFilters from '../../../components/ui/ListFilters';
+import { inDateFilter, matchesSearch, byNewest } from '../../../lib/listFilters';
 
 const roleOptions = [
   { value: 'chofer', label: 'Chofer' },
@@ -131,7 +133,15 @@ export default function UsersPage() {
   }
 
   const isSubmitting = createUser.isPending || updateUser.isPending;
-  const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(users ?? []);
+  const [search, setSearch] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const filtered = useMemo(() => (users ?? [])
+    .filter((u) => matchesSearch(search, u.full_name, u.email, u.phone, u.role))
+    .filter((u) => inDateFilter(u.created_at, from, to))
+    .sort(byNewest((u) => u.created_at)),
+  [users, search, from, to]);
+  const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(filtered, 10);
 
   return (
     <div className="space-y-5">
@@ -148,6 +158,13 @@ export default function UsersPage() {
         </Button>
       </div>
 
+      <ListFilters
+        search={search} onSearch={(v) => { setSearch(v); changePage(1); }}
+        searchPlaceholder="Nombre, email, teléfono o rol…"
+        from={from} to={to} onFrom={(v) => { setFrom(v); changePage(1); }} onTo={(v) => { setTo(v); changePage(1); }}
+        dateLabel="Alta"
+      />
+
       {/* Tabla / Cards */}
       <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         {isLoading ? (
@@ -158,6 +175,8 @@ export default function UsersPage() {
           <div className="text-center py-16 text-gray-500 text-sm">
             No hay usuarios registrados aún.
           </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-16 text-gray-500 text-sm">Ningún usuario coincide con los filtros.</div>
         ) : (
           <>
             {/* Desktop table */}
@@ -283,7 +302,7 @@ export default function UsersPage() {
               page={page}
               totalPages={totalPages}
               pageSize={pageSize}
-              total={users?.length ?? 0}
+              total={filtered.length}
               onPageChange={changePage}
               onPageSizeChange={changePageSize}
             />

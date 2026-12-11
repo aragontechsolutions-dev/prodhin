@@ -13,6 +13,10 @@ import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import Modal from '../../../components/ui/Modal';
 import Badge from '../../../components/ui/Badge';
+import Pagination from '../../../components/ui/Pagination';
+import ListFilters from '../../../components/ui/ListFilters';
+import { usePagination } from '../../../hooks/usePagination';
+import { inDateFilter, matchesSearch, byNewest } from '../../../lib/listFilters';
 
 const METHOD_LABEL: Record<string, string> = { efectivo: 'Efectivo', cheque: 'Cheque', transferencia: 'Transferencia' };
 
@@ -39,6 +43,9 @@ export default function DebtsPage() {
 
   const [cobro, setCobro] = useState<{ row: DebtRow; name: string } | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
   const custMap = useMemo(() => {
     const m = new Map<string, Customer>();
@@ -52,6 +59,16 @@ export default function DebtsPage() {
       .map((b) => ({ ...b, name: customerName(custMap.get(b.customer_id)) }))
       .sort((a, b) => b.saldo - a.saldo);
   }, [balances, custMap]);
+
+  // Última actividad del cliente (entrega a crédito o cobro): lo más reciente primero
+  const lastActivity = (r: DebtRow) => [r.ultima_entrega_credito, r.ultimo_pago].filter(Boolean).sort().reverse()[0] ?? null;
+  const filtered = useMemo(() => rows
+    .filter((r) => matchesSearch(search, r.name, custMap.get(r.customer_id)?.tax_id, custMap.get(r.customer_id)?.customer_number))
+    .filter((r) => inDateFilter(lastActivity(r), from, to))
+    .sort(byNewest(lastActivity)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [rows, search, from, to, custMap]);
+  const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(filtered, 10);
 
   const totalDeuda = rows.reduce((s, r) => s + r.saldo, 0);
   const enAlerta = rows.filter((r) => r.entregas_credito_sin_cobrar >= 2);
@@ -81,6 +98,13 @@ export default function DebtsPage() {
         </div>
       </div>
 
+      <ListFilters
+        search={search} onSearch={(v) => { setSearch(v); changePage(1); }}
+        searchPlaceholder="Cliente, RUT o N° de cliente…"
+        from={from} to={to} onFrom={(v) => { setFrom(v); changePage(1); }} onTo={(v) => { setTo(v); changePage(1); }}
+        dateLabel="Última actividad"
+      />
+
       <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         {isLoading ? (
           <div className="flex items-center justify-center py-16">
@@ -88,6 +112,8 @@ export default function DebtsPage() {
           </div>
         ) : rows.length === 0 ? (
           <div className="text-center py-16 text-sm text-gray-400">No hay deudas pendientes. 🎉</div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-16 text-sm text-gray-400">Ningún cliente coincide con los filtros.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -102,7 +128,7 @@ export default function DebtsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
-                {rows.map((r) => {
+                {paginated.map((r) => {
                   const alerta = r.entregas_credito_sin_cobrar >= 2;
                   return (
                     <tr key={r.customer_id} className={`transition ${alerta ? 'bg-red-50/50 dark:bg-red-900/10' : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}>
@@ -130,6 +156,10 @@ export default function DebtsPage() {
               </tbody>
             </table>
           </div>
+        )}
+        {filtered.length > 0 && (
+          <Pagination page={page} totalPages={totalPages} pageSize={pageSize} total={filtered.length}
+            onPageChange={changePage} onPageSizeChange={changePageSize} />
         )}
       </div>
 

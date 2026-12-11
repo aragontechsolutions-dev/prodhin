@@ -3,10 +3,13 @@ import { useEggTypes } from '../../../hooks/useEggTypes';
 import { useCustomers } from '../../../hooks/useCustomers';
 import { useCustomerRotation, rotationMissingTables } from '../../../hooks/useCustomerRotation';
 import { suggestedQty, type ProductInsight } from '../../../lib/sellthrough';
-import Input from '../../../components/ui/Input';
 import Select from '../../../components/ui/Select';
 import { fmtIsoDate } from '../reports/DeliveryDetailModal';
 import CustomerSummaryModal from './CustomerSummaryModal';
+import Pagination from '../../../components/ui/Pagination';
+import ListFilters from '../../../components/ui/ListFilters';
+import { usePagination } from '../../../hooks/usePagination';
+import { inDateFilter, byNewest } from '../../../lib/listFilters';
 import { buildCustomerSummary } from '../../../lib/customerSummary';
 
 function fmtDate(iso: string | null): string {
@@ -42,6 +45,8 @@ export default function RotationPage() {
   const [eggTypeId, setEggTypeId] = useState('');
   const [onlyRisk, setOnlyRisk] = useState(false);
   const [onlyDiff, setOnlyDiff] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [open, setOpen] = useState<string | null>(null);
 
   const { data: eggTypes } = useEggTypes();
@@ -98,14 +103,18 @@ export default function RotationPage() {
     return out;
   }, [data, typeInfo, customerName]);
 
+  // Última actividad de la fila (conteo o entrega): lo más reciente primero
+  const lastActivity = (r: FlatRow) => [r.p.lastCountAt, r.p.lastDeliveredAt].filter(Boolean).sort().reverse()[0] ?? null;
   const rows = useMemo(() => allRows
     .filter((r) => (!matchCustomerIds || matchCustomerIds.has(r.customer_id))
       && (!eggTypeId || r.p.egg_type_id === eggTypeId)
       && (!onlyRisk || r.p.expiryRisk)
-      && (!onlyDiff || !!lastCheck(r.p)?.significant))
-    .sort((a, b) => Number(b.p.expiryRisk) - Number(a.p.expiryRisk)
-      || a.customer.localeCompare(b.customer) || a.product.localeCompare(b.product)),
-  [allRows, matchCustomerIds, eggTypeId, onlyRisk, onlyDiff]);
+      && (!onlyDiff || !!lastCheck(r.p)?.significant)
+      && inDateFilter(lastActivity(r), from, to))
+    .sort(byNewest(lastActivity)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [allRows, matchCustomerIds, eggTypeId, onlyRisk, onlyDiff, from, to]);
+  const { paginated, page, totalPages, pageSize, changePage, changePageSize } = usePagination(rows, 10);
 
   // Productos que más se mueven (suma de ventas por semana entre clientes medidos)
   const topProducts = useMemo(() => {
@@ -155,21 +164,25 @@ export default function RotationPage() {
         </p>
       </div>
 
-      <div className="bg-white dark:bg-gray-900 rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <ListFilters
+        search={customerQuery} onSearch={(v) => { setCustomerQuery(v); changePage(1); }}
+        searchPlaceholder="Cliente (nombre, RUT o N°)…"
+        from={from} to={to} onFrom={(v) => { setFrom(v); changePage(1); }} onTo={(v) => { setTo(v); changePage(1); }}
+        dateLabel="Última visita"
+      >
         <Select label="Analizar últimos" value={days} onChange={(e) => setDays(e.target.value)}
           options={[{ value: '30', label: '30 días' }, { value: '60', label: '60 días' }, { value: '90', label: '90 días' }, { value: '180', label: '180 días' }]} />
-        <Select label="Producto" value={eggTypeId} onChange={(e) => setEggTypeId(e.target.value)} placeholder="Todos"
+        <Select label="Producto" value={eggTypeId} onChange={(e) => { setEggTypeId(e.target.value); changePage(1); }} placeholder="Todos"
           options={packaged.map((t) => ({ value: t.id, label: t.name }))} />
-        <Input label="Cliente (nombre / RUT / N°)" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} placeholder="Buscar cliente…" />
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 pb-2">
-          <input type="checkbox" checked={onlyRisk} onChange={(e) => setOnlyRisk(e.target.checked)} className="rounded" />
+          <input type="checkbox" checked={onlyRisk} onChange={(e) => { setOnlyRisk(e.target.checked); changePage(1); }} className="rounded" />
           Sólo con riesgo de vencimiento
         </label>
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 pb-2">
-          <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} className="rounded" />
+          <input type="checkbox" checked={onlyDiff} onChange={(e) => { setOnlyDiff(e.target.checked); changePage(1); }} className="rounded" />
           Sólo con descuadre en el último conteo
         </label>
-      </div>
+      </ListFilters>
 
       {rotationMissingTables.length > 0 && (
         <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 text-sm text-amber-800 dark:text-amber-300">
@@ -252,7 +265,7 @@ export default function RotationPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
-                    {rows.map((r) => {
+                    {paginated.map((r) => {
                       const isOpen = open === r.key;
                       return (
                         <Fragment key={r.key}>
@@ -372,6 +385,10 @@ export default function RotationPage() {
                   </tbody>
                 </table>
               </div>
+            )}
+            {rows.length > 0 && (
+              <Pagination page={page} totalPages={totalPages} pageSize={pageSize} total={rows.length}
+                onPageChange={changePage} onPageSizeChange={changePageSize} />
             )}
           </div>
         </>
