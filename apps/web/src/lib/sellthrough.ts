@@ -22,14 +22,25 @@
 export interface VisitData {
   at: string;                                                    // ISO
   delivered: { egg_type_id: string; qty: number; expiry_date: string | null }[];
-  returned: { egg_type_id: string; qty: number }[];
+  returned: { egg_type_id: string; qty: number; expiry_date?: string | null }[];
   /** Conteo de existencia: una fila por lote (producto + fecha). */
   shelf: { egg_type_id: string; remaining: number; expiry_date?: string | null }[];
+  /** Cambios pelo a pelo: salen N con fecha vieja, entran N con fecha nueva. */
+  exchanged?: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
 }
 
 export interface SellInterval { from: string; to: string; sold: number; days: number }
 
 export interface ShelfLot { expiry_date: string | null; qty: number }
+
+/** Lote estimado HOY en el local: cantidad y cuántos no se venderían antes de vencer. */
+export interface ProjectedLot {
+  expiry_date: string | null;
+  qty: number;
+  atRisk: number;       // paquetes que no se venderían antes del vencimiento (0 si ya venció: ver expired)
+  expired: boolean;     // la fecha ya pasó: debería retirarse / cambiarse
+  daysToExpiry: number | null;
+}
 
 export interface ProductInsight {
   egg_type_id: string;
@@ -51,6 +62,14 @@ export interface ProductInsight {
   expiryRisk: boolean;              // hay stock que no se vende antes del vencimiento
   unregisteredStock: boolean;       // se detectó mercadería previa que el sistema no conocía
   intervals: SellInterval[];
+  /**
+   * Existencia ESTIMADA hoy por fecha de vencimiento: parte del último conteo
+   * (o de las entregas si nunca se contó) y aplica entregas, devoluciones,
+   * cambios pelo a pelo y lo que se estima vendido (primero lo que vence antes).
+   */
+  projectedLots: ProjectedLot[];
+  projectionBase: 'conteo' | 'entregas' | null;
+  expiredQty: number;               // paquetes estimados ya vencidos en el local
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -82,6 +101,30 @@ export function avgVisitGap(visits: { at: string }[]): number | null {
  * ritmo `ratePerDay` desde el momento del conteo.
  * Sin rotación conocida: se considera en riesgo lo que vence en menos de 7 días.
  */
+/** Riesgo lote por lote (mismo orden que `lots`), vendiendo FIFO desde `fromIso`. */
+export function riskPerLot(lots: ShelfLot[], fromIso: string, ratePerDay: number | null, now: number = Date.now()): number[] {
+  const order = lots.map((l, i) => ({ l, i }))
+    .sort((a, b) => (a.l.expiry_date ?? '9999').localeCompare(b.l.expiry_date ?? '9999'));
+  const out = lots.map(() => 0);
+  let ahead = 0;
+  const t0 = new Date(fromIso).getTime();
+  for (const { l, i } of order) {
+    if (l.qty <= 0) continue;
+    if (l.expiry_date && expiryEnd(l.expiry_date) < now) continue; // ya vencido: no se vende
+    if (l.expiry_date) {
+      const exp = expiryEnd(l.expiry_date);
+      if (ratePerDay == null || ratePerDay <= 0) {
+        if (exp - now < 7 * DAY) out[i] = l.qty;
+      } else {
+        const sellableUntilExpiry = Math.max(0, ratePerDay * ((exp - t0) / DAY) - ahead);
+        out[i] = Math.max(0, l.qty - Math.floor(sellableUntilExpiry));
+      }
+    }
+    ahead += l.qty;
+  }
+  return out;
+}
+
 export function lotsAtRisk(lots: ShelfLot[], countAt: string, ratePerDay: number | null, now: number = Date.now()): number {
   const sorted = [...lots].filter((l) => l.qty > 0)
     .sort((a, b) => (a.expiry_date ?? '9999').localeCompare(b.expiry_date ?? '9999'));
@@ -101,6 +144,41 @@ export function lotsAtRisk(lots: ShelfLot[], countAt: string, ratePerDay: number
     ahead += l.qty;
   }
   return risk;
+}
+
+// ── Proyección de lotes ─────────────────────────────────────
+type Lot = { expiry_date: string | null; qty: number };
+
+function addLot(lots: Lot[], expiry: string | null, qty: number) {
+  if (qty <= 0) return;
+  const same = lots.find((l) => l.expiry_date === expiry);
+  if (same) same.qty += qty;
+  else lots.push({ expiry_date: expiry, qty });
+}
+
+/** Saca `qty` priorizando el lote con esa fecha y después lo que vence antes. */
+function removeQty(lots: Lot[], qty: number, expiry: string | null | undefined) {
+  let left = qty;
+  if (expiry) {
+    const same = lots.find((l) => l.expiry_date === expiry);
+    if (same) { const take = Math.min(same.qty, left); same.qty -= take; left -= take; }
+  }
+  if (left > 0) consumeFifo(lots, left);
+  for (let i = lots.length - 1; i >= 0; i--) if (lots[i].qty <= 1e-6) lots.splice(i, 1);
+}
+
+/** Venta estimada: se va primero lo que vence antes (sin fecha, al final). */
+function consumeFifo(lots: Lot[], qty: number, atTime?: number) {
+  let left = qty;
+  lots.sort((a, b) => (a.expiry_date ?? '9999').localeCompare(b.expiry_date ?? '9999'));
+  for (const l of lots) {
+    if (left <= 0) break;
+    // Lo vencido no se vende: queda en el local (hay que retirarlo/cambiarlo)
+    if (atTime != null && l.expiry_date && expiryEnd(l.expiry_date) < atTime) continue;
+    const take = Math.min(l.qty, left);
+    l.qty -= take; left -= take;
+  }
+  for (let i = lots.length - 1; i >= 0; i--) if (lots[i].qty <= 1e-6) lots.splice(i, 1);
 }
 
 /**
@@ -219,13 +297,58 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
       ? estimatedStockNow / ratePerDay
       : null;
 
-    // Riesgo por lote (conteo con fechas) …
-    const atRiskQty = lastCountAt && lots.some((l) => l.expiry_date)
-      ? lotsAtRisk(lots, lastCountAt, ratePerDay, now)
-      : 0;
-    // … y/o por la fecha de la última entrega.
-    let expiryRisk = atRiskQty > 0;
-    if (!expiryRisk && lastExpiry && estimatedStockNow && estimatedStockNow > 0) {
+    // ── Existencia estimada por fecha (hoy) ──
+    let proj: Lot[] = [];
+    let projectionBase: 'conteo' | 'entregas' | null = null;
+    let lastT: number | null = null;
+    const consumeUntil = (tm: number) => {
+      if (lastT != null && ratePerDay && ratePerDay > 0 && tm > lastT) consumeFifo(proj, ratePerDay * ((tm - lastT) / DAY), lastT);
+      lastT = tm;
+    };
+    for (const v of visits) {
+      const tv = new Date(v.at).getTime();
+      consumeUntil(tv);
+      const vl = lotsOf(v);
+      if (vl) {
+        // El conteo es la verdad: reemplaza lo estimado (ya sin lo devuelto)
+        proj = vl.map((l) => ({ ...l }));
+        projectionBase = 'conteo';
+      } else {
+        for (const r of v.returned) if (r.egg_type_id === t) removeQty(proj, r.qty, r.expiry_date ?? null);
+      }
+      for (const x of v.exchanged ?? []) {
+        if (x.egg_type_id !== t) continue;
+        removeQty(proj, x.qty, x.old_expiry_date);
+        addLot(proj, x.new_expiry_date, x.qty);
+      }
+      for (const d of v.delivered) {
+        if (d.egg_type_id !== t) continue;
+        addLot(proj, d.expiry_date, d.qty);
+        if (projectionBase == null) projectionBase = 'entregas';
+      }
+    }
+    consumeUntil(now);
+    const rounded = proj
+      .map((l) => ({ expiry_date: l.expiry_date, qty: Math.round(l.qty) }))
+      .filter((l) => l.qty > 0)
+      .sort((a, b) => (a.expiry_date ?? '9999').localeCompare(b.expiry_date ?? '9999'));
+    const nowIso = new Date(now).toISOString();
+    const risks = riskPerLot(rounded, nowIso, ratePerDay, now);
+    const projectedLots: ProjectedLot[] = rounded.map((l, i) => {
+      const daysToExpiry = l.expiry_date ? Math.floor((expiryEnd(l.expiry_date) - now) / DAY) : null;
+      const expired = daysToExpiry != null && daysToExpiry < 0;
+      return { ...l, expired, daysToExpiry, atRisk: expired ? 0 : risks[i] };
+    });
+    const expiredQty = projectedLots.filter((l) => l.expired).reduce((a, l) => a + l.qty, 0);
+    const projRisk = projectedLots.reduce((a, l) => a + l.atRisk, 0);
+
+    // Riesgo: con la existencia estimada por fecha (si hay fechas); si no,
+    // con el último conteo; y como último recurso, con la fecha de la última entrega.
+    const atRiskQty = projectedLots.some((l) => l.expiry_date)
+      ? projRisk
+      : (lastCountAt && lots.some((l) => l.expiry_date) ? lotsAtRisk(lots, lastCountAt, ratePerDay, now) : 0);
+    let expiryRisk = atRiskQty > 0 || expiredQty > 0;
+    if (!expiryRisk && !projectedLots.some((l) => l.expiry_date) && lastExpiry && estimatedStockNow && estimatedStockNow > 0) {
       const daysToExpiry = (expiryEnd(lastExpiry) - now) / DAY;
       if (daysToSellStock == null) expiryRisk = daysToExpiry < 7;
       else expiryRisk = daysToSellStock > daysToExpiry;
@@ -237,6 +360,7 @@ export function computeSellThrough(visitsIn: VisitData[], now: number = Date.now
       totalDelivered, totalReturned, soldTotal, daysMeasured, ratePerDay,
       stockAfterLastVisit, estimatedStockNow, daysToSellStock, atRiskQty, expiryRisk,
       unregisteredStock, intervals,
+      projectedLots, projectionBase, expiredQty,
     });
   }
 

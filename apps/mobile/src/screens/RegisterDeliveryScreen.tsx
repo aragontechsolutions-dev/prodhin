@@ -28,7 +28,7 @@ import { useCustomerPriceHistory } from '../hooks/useCustomerPriceHistory';
 import { useCustomerShelfInsight } from '../hooks/useCustomerShelfInsight';
 import { suggestedQty, lotsAtRisk } from '../lib/sellthrough';
 import BarcodeScanModal, { type ScanResult } from '../components/BarcodeScanModal';
-import { isoToDdmmyyyy, maskDate } from '../lib/dates';
+import { isoToDdmmyyyy, maskDate, ddmmyyyyToIso } from '../lib/dates';
 import { useTruckLoads, useTruckCounts } from '../hooks/useTruckStock';
 import { useTruckLoadConfirmations } from '../hooks/useTruckLoadConfirmations';
 import { getPendingLoad } from '../lib/loadConfirm';
@@ -339,11 +339,28 @@ export default function RegisterDeliveryScreen() {
     }
   }
   // "DD/MM/AAAA" → "YYYY-MM-DD" (o null si no es válida)
+  // Valida que la fecha exista (31/02 no) y sea razonable (2020–2040).
   function toIsoDate(s: string): string | null {
-    const m = s.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (!m) return null;
-    const d = m[1].padStart(2, '0'), mo = m[2].padStart(2, '0');
-    return `${m[3]}-${mo}-${d}`;
+    const iso = ddmmyyyyToIso(s);
+    if (!iso) return null;
+    const y = parseInt(iso.slice(0, 4), 10);
+    return y >= 2020 && y <= 2040 ? iso : null;
+  }
+
+  /** Fechas escritas que no son válidas (para avisar antes de guardar). */
+  function invalidDates(): string[] {
+    const bad: string[] = [];
+    const check = (v: string, label: string) => { if (v.trim() !== '' && !toIsoDate(v)) bad.push(`${label}: "${v}"`); };
+    if (isDelivered) lines.forEach((l) => check(l.vence, `Vencimiento de ${typeById(l.egg_type_id)?.name ?? 'producto'}`));
+    if (canCount) {
+      returns.forEach((r) => check(r.expiry, `Devolución de ${typeById(r.egg_type_id)?.name ?? 'producto'}`));
+      exchanges.forEach((x) => {
+        check(x.oldExp, `Cambio de ${typeById(x.egg_type_id)?.name ?? 'producto'} (retirás)`);
+        check(x.newExp, `Cambio de ${typeById(x.egg_type_id)?.name ?? 'producto'} (dejás)`);
+      });
+      Object.entries(shelf).forEach(([tid, lots]) => lots.forEach((l) => check(l.vence, `Existencia de ${typeById(tid)?.name ?? 'producto'}`)));
+    }
+    return bad;
   }
 
   async function onSave() {
@@ -360,6 +377,12 @@ export default function RegisterDeliveryScreen() {
 
   async function onSaveInner() {
     if (!profile) return;
+
+    const bad = invalidDates();
+    if (bad.length > 0) {
+      Alert.alert('Fecha inválida', `Revisá estas fechas (formato DD/MM/AAAA, fecha real):\n\n${bad.join('\n')}`);
+      return;
+    }
 
     // Bloqueo: no se puede registrar entregas si hay una carga del día sin
     // confirmar. Solo se aplica CON conexión: offline no se puede verificar el
@@ -710,6 +733,14 @@ export default function RegisterDeliveryScreen() {
                         <Text style={styles.shelfSug}>
                           Sugerido hoy: {sug} paq{ppb ? ` (≈ ${(sug / ppb).toFixed(1)} cajas)` : ''}
                         </Text>
+                      )}
+                      {(ins.projectedLots ?? []).some((x) => x.expiry_date) && (
+                        <Text style={styles.shelfInfo}>
+                          Debería tener (estimado): {(ins.projectedLots ?? []).map((x) => `${x.qty} (${x.expiry_date ? fmtShortDate(x.expiry_date) : 's/f'}${x.expired ? ' VENCIDO' : ''})`).join(' · ')}
+                        </Text>
+                      )}
+                      {(ins.expiredQty ?? 0) > 0 && (
+                        <Text style={styles.shelfRisk}>⛔ Tendría ~{ins.expiredQty} paq vencidos en el local: revisá y retiralos o cambialos.</Text>
                       )}
                       {(ins.lots ?? []).some((x) => x.expiry_date) && (
                         <Text style={styles.shelfInfo}>

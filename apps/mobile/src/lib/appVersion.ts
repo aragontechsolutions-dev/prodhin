@@ -14,7 +14,7 @@
 
 // Versión ACTUALMENTE instalada. ⚠️ Subila junto con "version" en app.json
 // cada vez que publiques una APK nueva.
-export const APP_VERSION = '1.1.16';
+export const APP_VERSION = '1.1.17';
 
 // URL pública del manifiesto de versión. Debe devolver un JSON como:
 //   {

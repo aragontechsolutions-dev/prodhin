@@ -21,7 +21,8 @@ interface Raw {
     expiry_date: string | null;
     egg_types: { is_packaged: boolean; packages_per_box: number | null } | null;
   }[];
-  delivery_returns: { egg_type_id: string; qty: number }[];
+  delivery_returns: { egg_type_id: string; qty: number; expiry_date: string | null }[];
+  delivery_exchanges: { egg_type_id: string; qty: number; old_expiry_date: string | null; new_expiry_date: string | null }[];
   delivery_shelf_counts: { egg_type_id: string; remaining: number; expiry_date: string | null }[];
 }
 
@@ -40,7 +41,8 @@ export function useCustomerRotation(days: number) {
         .select(`
           customer_id, delivered_at, status,
           delivery_items(egg_type_id, cajas_plasticas, packages, expiry_date, egg_types(is_packaged, packages_per_box)),
-          delivery_returns(egg_type_id, qty),
+          delivery_returns(egg_type_id, qty, expiry_date),
+          delivery_exchanges(egg_type_id, qty, old_expiry_date, new_expiry_date),
           delivery_shelf_counts(egg_type_id, remaining, expiry_date)
         `)
         .gte('delivered_at', since)
@@ -63,7 +65,8 @@ export function useCustomerRotation(days: number) {
         const v: VisitData = {
           at: d.delivered_at,
           delivered,
-          returned: (d.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty })),
+          returned: (d.delivery_returns ?? []).map((r) => ({ egg_type_id: r.egg_type_id, qty: r.qty, expiry_date: r.expiry_date })),
+          exchanged: (d.delivery_exchanges ?? []).map((x) => ({ egg_type_id: x.egg_type_id, qty: x.qty, old_expiry_date: x.old_expiry_date, new_expiry_date: x.new_expiry_date })),
           shelf: (d.delivery_shelf_counts ?? []).map((s) => ({ egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: s.expiry_date })),
         };
         const arr = byCustomer.get(d.customer_id) ?? [];

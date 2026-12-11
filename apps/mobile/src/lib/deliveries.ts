@@ -59,6 +59,20 @@ export interface CreateDeliveryInput {
 export const CREATE_DELIVERY_KEY = ['create-delivery'] as const;
 
 /**
+ * Deja pasar solo fechas YYYY-MM-DD reales; cualquier otra cosa → null.
+ * Protege a las entregas en cola: una fecha imposible (ej. 2026-02-31) haría
+ * que la base rechace la entrega y quede trabada reintentando para siempre.
+ */
+function safeDate(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d ? v : null;
+}
+
+/**
  * Inserta la cabecera + líneas de una entrega.
  *
  * Es idempotente: la cabecera usa un id fijo generado en el cliente, así que
@@ -106,7 +120,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
       packages: it.packages ?? null,
       unit_price: it.unit_price ?? null,
       line_total: it.line_total ?? null,
-      expiry_date: it.expiry_date ?? null,
+      expiry_date: safeDate(it.expiry_date),
     }));
 
   if (rows.length > 0) {
@@ -123,7 +137,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
       delivery_id: header.id,
       egg_type_id: r.egg_type_id,
       qty: r.qty,
-      expiry_date: r.expiry_date ?? null,
+      expiry_date: safeDate(r.expiry_date),
       reason: r.reason,
     }));
   if (retRows.length > 0) {
@@ -136,7 +150,7 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
   if (scDel) throw scDel;
   const shelfRows = (shelf ?? [])
     .filter((s) => s.egg_type_id && s.remaining >= 0)
-    .map((s) => ({ delivery_id: header.id, egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: s.expiry_date ?? null }));
+    .map((s) => ({ delivery_id: header.id, egg_type_id: s.egg_type_id, remaining: s.remaining, expiry_date: safeDate(s.expiry_date) }));
   if (shelfRows.length > 0) {
     const { error: sErr } = await supabase.from('delivery_shelf_counts').insert(shelfRows);
     if (sErr) throw sErr;
@@ -150,8 +164,8 @@ export async function createDelivery(input: CreateDeliveryInput): Promise<void> 
       delivery_id: header.id,
       egg_type_id: x.egg_type_id,
       qty: x.qty,
-      old_expiry_date: x.old_expiry_date ?? null,
-      new_expiry_date: x.new_expiry_date ?? null,
+      old_expiry_date: safeDate(x.old_expiry_date),
+      new_expiry_date: safeDate(x.new_expiry_date),
     }));
   if (exRows.length > 0) {
     const { error: exDel } = await supabase.from('delivery_exchanges').delete().eq('delivery_id', header.id);

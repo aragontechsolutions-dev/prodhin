@@ -14,6 +14,7 @@ const sections = [
   { id: 'devoluciones', emoji: '♻️', label: 'Rotos y devoluciones' },
   { id: 'devoluciones-clientes', emoji: '↩️', label: 'Devoluciones de clientes' },
   { id: 'rotacion', emoji: '📈', label: 'Rotación por cliente' },
+  { id: 'por-vencer', emoji: '⏳', label: 'Por vencer' },
   { id: 'competencia', emoji: '🎯', label: 'Competencia' },
   { id: 'deudas', emoji: '💳', label: 'Deudas' },
   { id: 'descuadres', emoji: '🔎', label: 'Descuadres' },
@@ -528,6 +529,25 @@ export default function ManualPage() {
             'Clic en una fila para ver el historial de intervalos medidos.',
           ]} />
           <Tip>Cuantos más conteos cargue el chofer, más precisa es la rotación. Si en una visita no cuenta, el cálculo usa el siguiente conteo disponible. La app le muestra al chofer el mismo sugerido al registrar la entrega.</Tip>
+        </section>
+
+        {/* Por vencer */}
+        <section id="por-vencer" className="bg-white dark:bg-gray-900 rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-gray-800 scroll-mt-6">
+          <SectionTitle>⏳ Por vencer en los locales</SectionTitle>
+          <P>Muestra la existencia <strong>estimada hoy</strong> en cada local, separada por fecha de vencimiento, y qué vence pronto.</P>
+          <SubTitle>Cómo se estima</SubTitle>
+          <Steps items={[
+            'Parte del último conteo de existencia que hizo el chofer (con sus fechas). Si nunca se contó, parte de las entregas.',
+            'Suma lo entregado después (con la fecha que cargó el chofer), resta las devoluciones y aplica los cambios pelo a pelo (sale la fecha vieja, entra la nueva).',
+            'Descuenta lo que el cliente vende por día (de Rotación), primero lo que vence antes. Lo vencido no se descuenta: queda marcado como VENCIDO.',
+            'Cuando el chofer vuelve a contar, el conteo reemplaza la estimación.',
+          ]} />
+          <SubTitle>Qué muestra</SubTitle>
+          <Steps items={[
+            'Paquetes ya vencidos en locales (retirar o cambiar), los que vencen en los próximos 7/15/30/60 días y los que no llegan a venderse antes de vencer (candidatos a cambio pelo a pelo).',
+            'Resumen por producto y detalle por cliente, ordenado por fecha de vencimiento, indicando en qué se basa la estimación (fecha del último conteo).',
+          ]} />
+          <Tip>Solo se puede seguir lo que tiene fecha cargada. Para que sea preciso: cargar el vencimiento al entregar (o escanear) y contar la existencia por fecha en cada visita. En la app, al registrar la entrega, el chofer ve "Debería tener (estimado)" para comparar con lo que cuenta.</Tip>
         </section>
 
         {/* Competencia */}

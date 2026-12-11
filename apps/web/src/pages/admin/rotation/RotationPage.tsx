@@ -249,7 +249,7 @@ export default function RotationPage() {
                             <td className="px-4 py-3">
                               {r.p.expiryRisk
                                 ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full text-rose-700 dark:text-rose-400 bg-rose-100 dark:bg-rose-900/30 whitespace-nowrap">
-                                    ⚠ {r.p.atRiskQty > 0 ? `${r.p.atRiskQty} paq vencerían` : 'Vence antes de venderse'}
+                                    ⚠ {r.p.expiredQty > 0 ? `${r.p.expiredQty} paq vencidos` : r.p.atRiskQty > 0 ? `${r.p.atRiskQty} paq vencerían` : 'Vence antes de venderse'}
                                   </span>
                                 : <span className="text-gray-300 dark:text-gray-600">—</span>}
                               {r.p.unregisteredStock && (
@@ -267,6 +267,14 @@ export default function RotationPage() {
                                   {' '}· Visita cada ≈ <strong>{r.avgGapDays != null ? `${Math.round(r.avgGapDays)} días` : '7 días (sin datos)'}</strong>
                                   {r.p.daysToSellStock != null && <> · Con lo que tiene le alcanza ≈ <strong>{Math.round(r.p.daysToSellStock)} días</strong></>}
                                   {r.p.atRiskQty > 0 && <> · <span className="text-rose-600 dark:text-rose-400">conviene un cambio pelo a pelo de ~{r.p.atRiskQty} paq</span></>}
+                                </p>
+                                <p className="mb-2">
+                                  Estimado hoy por fecha:{' '}
+                                  {(r.p.projectedLots ?? []).length === 0 ? '—' : (r.p.projectedLots ?? []).map((l) => (
+                                    <span key={l.expiry_date ?? 'sf'} className={`mr-2 ${l.expired ? 'text-rose-600 dark:text-rose-400 font-semibold' : l.atRisk > 0 ? 'text-amber-600 dark:text-amber-400 font-semibold' : ''}`}>
+                                      {l.qty} ({l.expiry_date ? fmtIsoDate(l.expiry_date) : 's/f'}){l.expired ? ' VENCIDO' : ''}
+                                    </span>
+                                  ))}
                                 </p>
                                 {r.p.intervals.length === 0 ? (
                                   <p className="text-gray-400">Todavía no hay intervalos medidos (falta un conteo de existencia posterior a una entrega).</p>
