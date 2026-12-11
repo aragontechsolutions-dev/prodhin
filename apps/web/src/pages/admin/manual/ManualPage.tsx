@@ -426,6 +426,7 @@ export default function ManualPage() {
           <Steps items={[
             'En la tabla de detalle, hacer clic en "Corregir" en la fila de la entrega.',
             'Ajustar estado, tipos y cantidades, modo (deja cajas / cartones), cajas recogidas y cajas devueltas en el acto.',
+            'También se puede corregir el vencimiento (y las "otras fechas" si parte de los paquetes vence otro día), la existencia contada en el local, las devoluciones del cliente y los cambios pelo a pelo. Al guardar, la rotación y "Por vencer" se recalculan con lo corregido.',
             'Escribir el MOTIVO de la corrección (obligatorio).',
             'Guardar. El cambio queda registrado en la Auditoría con el motivo.',
           ]} />
