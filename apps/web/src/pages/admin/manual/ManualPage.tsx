@@ -175,6 +175,12 @@ export default function ManualPage() {
           <P>Al entrar, si hay algo pendiente aparece un <strong>aviso 🔔</strong> arriba de todo que resume cuántas cosas tenés por aprobar o gestionar, con accesos directos a cada una.</P>
           <P>Debajo, una fila de tarjetas que se ponen en <strong>ámbar</strong> cuando hay algo: <strong>Maples por aprobar</strong>, <strong>Rotos/devoluciones por aprobar</strong>, <strong>Prospectos por gestionar</strong>, <strong>Competencia por aprobar</strong> (marcada por choferes) y el total de <strong>cajas plásticas en locales</strong>. Cada tarjeta es un acceso directo al módulo correspondiente.</P>
           <SubTitle>Estado de rutas y accesos rápidos</SubTitle>
+          <SubTitle>🔔 Centro de notificaciones</SubTitle>
+          <P>Arriba a la derecha (en el celular, en la barra superior) está la <strong>campanita</strong> con la cantidad de cosas pendientes. Al tocarla se despliegan por categoría: deudas en alerta, vencidos en locales, descuadres de stock, cargas confirmadas con diferencias, rotos y devoluciones, maples por aprobar, productos que no llegan a venderse, competencia por aprobar y prospectos nuevos. Cada una te lleva a la pantalla donde se resuelve. Se actualiza sola cada pocos minutos.</P>
+          <SubTitle>Listas: buscador, fechas y paginación</SubTitle>
+          <P>Rotación por cliente, Deudas, Competencia y prospectos, Categorías y Usuarios tienen un <strong>buscador</strong>, un filtro de <strong>fecha</strong> (poné solo "desde" para ver un día puntual, o "desde" y "hasta" para un rango) y <strong>paginación</strong> de 10 por página (se puede cambiar a 20, 50 o 100). Siempre se muestra primero lo más reciente.</P>
+          <SubTitle>Menú</SubTitle>
+          <P>El menú está agrupado en secciones desplegables (Operación, Mercadería en locales, Control y cobros, Análisis, Configuración) y tiene su propio desplazamiento, también en el celular.</P>
           <P>Debajo ves las rutas activas con su chofer, y una grilla de accesos rápidos a todos los módulos (Usuarios, Clientes, Asignaciones, Rutas, Reportes, Categorías, Stock, Maples, Rotos y devoluciones, Auditoría y Manual).</P>
         </section>
 

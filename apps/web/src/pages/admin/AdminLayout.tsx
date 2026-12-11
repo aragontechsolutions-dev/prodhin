@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../hooks/useTheme';
 import { useInactivityTimer } from '../../hooks/useInactivityTimer';
+import NotificationBell from '../../components/NotificationBell';
 
 const navItems = [
   {
@@ -403,6 +404,7 @@ export default function AdminLayout() {
             </svg>
           </button>
           <span className="font-semibold text-gray-900 flex-1 dark:text-white">Prodhin</span>
+          <NotificationBell />
           <button
             onClick={toggle}
             className="p-2 rounded-lg text-gray-600 hover:bg-gray-100 transition dark:text-gray-300 dark:hover:bg-gray-800"
@@ -418,6 +420,12 @@ export default function AdminLayout() {
               </svg>
             )}
           </button>
+        </header>
+
+        {/* Barra superior de escritorio: notificaciones */}
+        <header className="hidden md:flex items-center justify-end gap-3 px-6 py-2 bg-white/90 backdrop-blur border-b border-gray-100 sticky top-0 z-[1100] dark:bg-gray-900/90 dark:border-gray-800">
+          <span className="text-sm text-gray-500 dark:text-gray-400">Hola, {profile?.full_name?.split(' ')[0] ?? ''}</span>
+          <NotificationBell />
         </header>
 
         <main className="flex-1 min-w-0 p-4 md:p-6 overflow-x-hidden">
