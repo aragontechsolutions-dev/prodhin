@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useState, useCallback, useEffect } from 'react';
+import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../hooks/useTheme';
 import { useInactivityTimer } from '../../hooks/useInactivityTimer';
@@ -190,8 +190,40 @@ const navItems = [
   },
 ];
 
+/** Secciones del menú (desplegables). Dashboard queda siempre arriba, suelto. */
+const NAV_GROUPS: { key: string; label: string; items: string[] }[] = [
+  { key: 'operacion', label: 'Operación', items: ['/admin/clientes', '/admin/asignaciones', '/admin/rutas', '/admin/stock'] },
+  { key: 'mercaderia', label: 'Mercadería en locales', items: ['/admin/rotacion', '/admin/por-vencer', '/admin/devoluciones-clientes'] },
+  { key: 'control', label: 'Control y cobros', items: ['/admin/deudas', '/admin/maples', '/admin/devoluciones', '/admin/descuadres'] },
+  { key: 'analisis', label: 'Análisis', items: ['/admin/reportes', '/admin/competencia'] },
+  { key: 'config', label: 'Configuración', items: ['/admin/usuarios', '/admin/categorias', '/admin/auditoria', '/admin/manual'] },
+];
+const OPEN_KEY = 'prodhin-nav-open';
+
 export default function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const location = useLocation();
+  // Secciones abiertas (se recuerdan en este navegador)
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}') as Record<string, boolean>; } catch { return {}; }
+  });
+  const activeGroup = NAV_GROUPS.find((g) => g.items.some((to) => location.pathname.startsWith(to)))?.key;
+  // La sección de la página actual siempre queda abierta
+  useEffect(() => {
+    if (activeGroup && !openGroups[activeGroup]) setOpenGroups((o) => ({ ...o, [activeGroup]: true }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeGroup]);
+  useEffect(() => {
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify(openGroups)); } catch { /* noop */ }
+  }, [openGroups]);
+  // Con el menú abierto en el celular, la página de atrás no se desplaza
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [sidebarOpen]);
+  const itemByTo = new Map(navItems.map((it) => [it.to, it]));
   const [showWarning, setShowWarning] = useState(false);
   const { profile, signOut } = useAuth();
   const navigate = useNavigate();
@@ -228,7 +260,7 @@ export default function AdminLayout() {
   const sidebar = (
     <aside className="flex flex-col h-full bg-white border-r border-gray-100 dark:bg-gray-900 dark:border-gray-800">
       {/* Brand */}
-      <div className="px-4 py-5 border-b border-gray-100 dark:border-gray-800">
+      <div className="flex-shrink-0 px-4 py-5 border-b border-gray-100 dark:border-gray-800">
         <div className="flex items-center gap-2">
           <img src="/prodhin-logo.png" alt="Prodhin" className="w-9 h-9 object-contain" />
           <div>
@@ -238,23 +270,53 @@ export default function AdminLayout() {
         </div>
       </div>
 
-      {/* Nav */}
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        {navItems.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={navLinkClass}
-            onClick={() => setSidebarOpen(false)}
-          >
-            {item.icon}
-            {item.label}
-          </NavLink>
-        ))}
+      {/* Nav (con scroll propio) */}
+      <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-1">
+        {(() => {
+          const dash = itemByTo.get('/admin/dashboard');
+          return dash ? (
+            <NavLink to={dash.to} className={navLinkClass} onClick={() => setSidebarOpen(false)}>
+              {dash.icon}
+              {dash.label}
+            </NavLink>
+          ) : null;
+        })()}
+        {NAV_GROUPS.map((g) => {
+          const open = !!openGroups[g.key];
+          return (
+            <div key={g.key} className="pt-2">
+              <button
+                type="button"
+                onClick={() => setOpenGroups((o) => ({ ...o, [g.key]: !open }))}
+                className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                aria-expanded={open}
+              >
+                <span>{g.label}</span>
+                <svg className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+              {open && (
+                <div className="space-y-1 mt-1">
+                  {g.items.map((to) => {
+                    const item = itemByTo.get(to);
+                    if (!item) return null;
+                    return (
+                      <NavLink key={to} to={to} className={navLinkClass} onClick={() => setSidebarOpen(false)}>
+                        {item.icon}
+                        {item.label}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </nav>
 
       {/* User & logout */}
-      <div className="px-3 py-4 border-t border-gray-100 dark:border-gray-800">
+      <div className="flex-shrink-0 px-3 py-4 border-t border-gray-100 dark:border-gray-800">
         <div className="flex items-center gap-3 px-3 py-2 mb-2">
           <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center text-primary-700 font-semibold text-sm">
             {profile?.full_name?.[0]?.toUpperCase() ?? 'A'}
@@ -311,7 +373,7 @@ export default function AdminLayout() {
         </div>
       )}
       {/* Sidebar desktop */}
-      <div className="hidden md:flex md:w-60 md:flex-shrink-0 md:flex-col">
+      <div className="hidden md:flex md:w-60 md:flex-shrink-0 md:flex-col md:sticky md:top-0 md:h-screen">
         {sidebar}
       </div>
 
@@ -322,7 +384,7 @@ export default function AdminLayout() {
             className="absolute inset-0 bg-black/40"
             onClick={() => setSidebarOpen(false)}
           />
-          <div className="absolute left-0 top-0 bottom-0 w-64 z-[1201]">
+          <div className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] z-[1201] h-[100dvh]">
             {sidebar}
           </div>
         </div>

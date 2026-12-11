@@ -88,12 +88,12 @@ function CategoryTile({ index, name, color, cp, paq, isPackaged }: { index: numb
       {isPackaged ? (
         <>
           <Text style={styles.catCp}>{paq} <Text style={styles.catCpUnit}>paq</Text></Text>
-          <Text style={styles.catCajones}>{cp} cp · {formatCajonesFor(cp, isPackaged)} cajones</Text>
+          <Text style={styles.catCajones}>{cp} cp · {formatCajonesFor(cp, isPackaged)} cj</Text>
         </>
       ) : (
         <>
           <Text style={styles.catCp}>{cp} <Text style={styles.catCpUnit}>cp</Text></Text>
-          <Text style={styles.catCajones}>{formatCajonesFor(cp, isPackaged)} cajones</Text>
+          <Text style={styles.catCajones}>{formatCajonesFor(cp, isPackaged)} cj</Text>
         </>
       )}
     </Animated.View>
@@ -403,9 +403,13 @@ export default function DeliveriesHistoryScreen() {
           <>
             <View style={styles.catTotalRow}>
               <Text style={styles.catTotalLbl}>Total entregado</Text>
-              <Text style={styles.catTotalVal}>{totalCp} cp · {totalCajonesFmt} cajones{totalPaq > 0 ? ` · ${totalPaq} paq envasados` : ''}</Text>
+              <View style={styles.catTotalVals}>
+                <Text style={styles.catTotalVal}>{totalCp} <Text style={styles.catTotalUnit}>cp</Text></Text>
+                <Text style={styles.catTotalVal}>{totalCajonesFmt} <Text style={styles.catTotalUnit}>cj</Text></Text>
+                {totalPaq > 0 && <Text style={styles.catTotalVal}>{totalPaq} <Text style={styles.catTotalUnit}>paq</Text></Text>}
+              </View>
             </View>
-            <Text style={styles.catNote}>Solo se muestran las categorías que tuvieron entregas.</Text>
+            <Text style={styles.catNote}>cp = cajas plásticas · cj = cajones · paq = paquetes envasados. Solo se muestran las categorías que tuvieron entregas.</Text>
             <View style={styles.catGrid} key={animKey}>
               {categorySummary.map((c, i) => (
                 <CategoryTile key={c.id} index={i} name={c.name} color={c.color} cp={c.cp} paq={c.paq} isPackaged={c.is_packaged} />
@@ -578,11 +582,12 @@ const styles = StyleSheet.create({
   catSection: { paddingHorizontal: 16, paddingTop: 14 },
   catSectionTitle: { fontSize: 13, fontWeight: '800', color: '#374151', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
   catTotalRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: '#1d4ed8', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14,
+    backgroundColor: '#1d4ed8', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, gap: 6,
   },
   catTotalLbl: { color: '#bfdbfe', fontSize: 13, fontWeight: '600' },
-  catTotalVal: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  catTotalVals: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 2 },
+  catTotalVal: { color: '#fff', fontSize: 20, fontWeight: '800' },
+  catTotalUnit: { color: '#bfdbfe', fontSize: 13, fontWeight: '700' },
   catNote: { fontSize: 12, color: '#9ca3af', marginTop: 8, marginBottom: 4 },
   catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   catTile: {

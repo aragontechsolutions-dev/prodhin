@@ -88,7 +88,7 @@ export default function TruckStockScreen() {
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>En el camión ahora</Text>
             <Text style={styles.heroTotal}>{totalCp} <Text style={styles.heroUnit}>cp</Text></Text>
-            <Text style={styles.heroSub}>≈ {formatCajones(totalCp)} cajones (equivalente){totalPaq > 0 ? ` · ${totalPaq} paq envasados` : ''}</Text>
+            <Text style={styles.heroSub}>≈ {formatCajones(totalCp)} cj (equivalente){totalPaq > 0 ? ` · ${totalPaq} paq envasados` : ''}</Text>
           </View>
 
           {/* Lista por tipo */}
